@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub fn escape_pointer_segment(value: &str) -> String {
+    value.replace('~', "~0").replace('/', "~1")
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum PatchOp {
     Add,
@@ -37,6 +41,15 @@ impl StatePatch {
         }
     }
 
+    pub fn remove(path: impl Into<String>, previous: Value) -> Self {
+        Self {
+            op: PatchOp::Remove,
+            path: path.into(),
+            value: None,
+            previous: Some(previous),
+        }
+    }
+
     pub fn op(&self) -> PatchOp {
         self.op.clone()
     }
@@ -51,5 +64,15 @@ impl StatePatch {
 
     pub fn previous(&self) -> Option<&Value> {
         self.previous.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_pointer_segment;
+
+    #[test]
+    fn escapes_json_pointer_segments() {
+        assert_eq!(escape_pointer_segment("a/b~c"), "a~1b~0c");
     }
 }

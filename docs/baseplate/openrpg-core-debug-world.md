@@ -56,7 +56,7 @@ Current example output:
 ```text
 tick: 1
 events for frontend: 1
-patches for frontend: 5
+patches for frontend: 6
 hero: entity:hero
 hero strength: 15
 hero health: 80

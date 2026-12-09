@@ -140,7 +140,7 @@ fn register_baseplate_frontend_command(engine: &mut OpenRpgCore) {
             ctx.set_world_value(key, value.clone());
             ctx.emit("world.flagSet", json!({ "key": key, "value": value }));
 
-            Ok(CommandOutcome::default())
+            Ok(CommandOutcome)
         });
 }
 
@@ -164,7 +164,7 @@ fn baseplate_core_flow_runs_with_content_entities_commands_ticks_and_save_restor
     assert_eq!(tick.tick(), 1);
     assert_eq!(tick.events()[0].event_type(), "world.flagSet");
     assert_eq!(engine.world_value("tutorial.done"), Some(&json!(true)));
-    assert_eq!(engine.rng_mut().range_u32(1..=20), 3);
+    assert_eq!(engine.rng_mut().range_u32(1..=20), 15);
 
     let snapshot_json =
         serde_json::to_string(&engine.snapshot().expect("snapshot should serialize"))

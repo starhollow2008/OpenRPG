@@ -1,24 +1,95 @@
 use std::ops::RangeInclusive;
 
-use rand::{Rng, RngCore, SeedableRng};
-use rand_chacha::ChaCha8Rng;
+use serde::{Deserialize, Serialize};
 
+/// A small, portable deterministic generator whose complete state can be saved.
+///
+/// The xoshiro256** algorithm is suitable for reproducible game mechanics, but
+/// is not intended for cryptographic use.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeterministicRng {
-    inner: ChaCha8Rng,
+    state: [u64; 4],
 }
 
 impl DeterministicRng {
     pub fn seeded(seed: u64) -> Self {
-        Self {
-            inner: ChaCha8Rng::seed_from_u64(seed),
+        let mut value = seed;
+        let mut state = [0; 4];
+        for slot in &mut state {
+            value = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut mixed = value;
+            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            *slot = mixed ^ (mixed >> 31);
         }
+        Self { state }
+    }
+
+    pub fn from_state(state: [u64; 4]) -> Self {
+        if state.iter().all(|value| *value == 0) {
+            return Self::seeded(0);
+        }
+        Self { state }
+    }
+
+    pub fn state(&self) -> [u64; 4] {
+        self.state
+    }
+
+    pub fn next_u64(&mut self) -> u64 {
+        let result = self.state[1].wrapping_mul(5).rotate_left(7).wrapping_mul(9);
+        let temporary = self.state[1] << 17;
+
+        self.state[2] ^= self.state[0];
+        self.state[3] ^= self.state[1];
+        self.state[1] ^= self.state[2];
+        self.state[0] ^= self.state[3];
+        self.state[2] ^= temporary;
+        self.state[3] = self.state[3].rotate_left(45);
+        result
     }
 
     pub fn next_u32(&mut self) -> u32 {
-        self.inner.next_u32()
+        (self.next_u64() >> 32) as u32
     }
 
     pub fn range_u32(&mut self, range: RangeInclusive<u32>) -> u32 {
-        self.inner.random_range(range)
+        let start = *range.start();
+        let end = *range.end();
+        assert!(start <= end, "random range start must not exceed its end");
+        let width = u64::from(end) - u64::from(start) + 1;
+        let zone = u64::MAX - (u64::MAX % width);
+        loop {
+            let value = self.next_u64();
+            if value < zone {
+                return start + (value % width) as u32;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DeterministicRng;
+
+    #[test]
+    fn restored_state_continues_the_same_sequence() {
+        let mut original = DeterministicRng::seeded(1234);
+        for _ in 0..17 {
+            original.next_u64();
+        }
+        let mut restored = DeterministicRng::from_state(original.state());
+        assert_eq!(
+            (0..20).map(|_| original.next_u64()).collect::<Vec<_>>(),
+            (0..20).map(|_| restored.next_u64()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn bounded_values_stay_inside_inclusive_range() {
+        let mut rng = DeterministicRng::seeded(99);
+        for _ in 0..1000 {
+            assert!((4..=9).contains(&rng.range_u32(4..=9)));
+        }
     }
 }

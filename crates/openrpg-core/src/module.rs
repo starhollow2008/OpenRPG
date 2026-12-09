@@ -21,6 +21,11 @@ impl ModuleDescriptor {
         self
     }
 
+    pub fn optional(mut self, id: impl Into<String>) -> Self {
+        self.optional.push(id.into());
+        self
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }

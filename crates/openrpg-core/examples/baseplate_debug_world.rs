@@ -140,7 +140,7 @@ fn register_frontend_command(engine: &mut OpenRpgCore) {
             ctx.set_world_value(key, value.clone());
             ctx.emit("world.flagSet", json!({ "key": key, "value": value }));
 
-            Ok(CommandOutcome::default())
+            Ok(CommandOutcome)
         });
 }
 
