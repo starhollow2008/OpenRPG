@@ -124,35 +124,42 @@ Implement module registration callbacks and registry freeze; add a consistent co
 **Dependencies:** Phase 0.  
 **Exit criteria:** a module can register a command, query, tick handler, event hook and serializer; a failing command leaves the entire state and RNG unchanged; fixed-step replay produces the same outputs from the same seed and command log.
 
-### Phase 2 — Integrate the existing mechanics (XL)
+### Phase 2 — Integrate the MVP mechanics (XL)
 
-Move the existing standalone domain types behind engine-owned system state and registered commands/queries/events. Deliver coherent flows for stats/resources, inventory/equipment, abilities/effects/statuses/combat, progression/quests/world state, and dialogue/factions/economy/encounters/loot. Keep the deterministic turn-based combat resolver as the first supported mode; treat other combat modes as later extensions unless product scope changes.
+Move the existing standalone domain types behind engine-owned system state and registered commands/queries/events. Prioritize the explicit MVP set in spec §48: stats/resources, inventory/equipment, abilities/effects/statuses, deterministic turn-based combat, progression, quests and world flags. Keep the deterministic turn-based combat resolver as the first supported mode; treat other combat modes as later extensions unless product scope changes.
 
 **Dependencies:** Phase 1. Domain groups can be implemented in parallel once the shared contract is stable.  
 **Exit criteria:** representative end-to-end gameplay flows run only through OpenRPG commands and queries; all state changes emit consistent events and patches; domain systems participate in tick scheduling and transactional rollback.
 
-### Phase 3 — Complete content, saves and mod resolution (L)
+### Phase 3 — Integrate the remaining core domain systems (L)
+
+Bring dialogue, factions/reputation, economy/vendors, encounters and loot into the same engine-owned state and command/query/event lifecycle. These systems are part of the full specification and Milestone 7, but are outside the explicit MVP list in §48. Preserve their current standalone APIs where useful while adding end-to-end integration.
+
+**Dependencies:** Phases 1–2.  
+**Exit criteria:** dialogue consequences, faction changes, vendor transactions, encounter completion and loot rewards produce transactional state changes, events, patches and traces through the public engine API.
+
+### Phase 4 — Complete content, saves and mod resolution (L)
 
 Build the boot pipeline that reads configured content roots, parses TOML/YAML/JSON packs, validates domain schemas and references, checks localization and resolves mod dependency/override/conflict rules. Complete engine-wide snapshots and registered system migrations; validate restore candidates before committing them.
 
-**Dependencies:** Phases 1–2.  
+**Dependencies:** Phases 1–3.  
 **Exit criteria:** invalid content fails before boot with path-specific diagnostics; explicit mod overrides resolve deterministically; a save/restore round-trip preserves every active system and RNG sequence; migrations either complete fully or leave the live engine unchanged.
 
-### Phase 4 — Establish reliability and developer workflow (L)
+### Phase 5 — Establish reliability and developer workflow (L)
 
 Add CI for formatting, Clippy, workspace checks/tests and release builds; implement command-log replay and deterministic golden fixtures; add property/fuzz tests for content parsing, expression parsing, identifiers, mod graphs, patch paths and command sequences; harden untrusted content/save size and structure limits. Expand CLI diagnostics and integration documentation. Correct package metadata to point to the actual repository.
 
-**Dependencies:** Phases 1–3.  
+**Dependencies:** Phases 1–4.  
 **Exit criteria:** required checks run automatically on pull requests; replay fixtures are stable; fuzz/property coverage exercises untrusted parsers and state transitions; docs demonstrate a complete frontend integration flow.
 
-### Phase 5 — Extract opt-in packages and stabilize 1.0 contracts (L–XL)
+### Phase 6 — Extract opt-in packages and stabilize 1.0 contracts (L–XL)
 
 After engine APIs settle, extract systems into the spec's optional package boundaries with declared dependencies and independent compatibility tests. Define API/content/save/plugin/CLI version policy, release notes and migration guidance. Decide the first official binding based on a real integration use case.
 
-**Dependencies:** Phases 1–4.  
+**Dependencies:** Phases 1–5.  
 **Exit criteria:** a consumer can depend on core plus a selected subset of domain packages; unused systems are not mandatory; compatibility and migration promises are documented and tested.
 
-### Phase 6 — Optional advanced packages (XL, staged by product demand)
+### Phase 7 — Optional advanced packages (XL, staged by product demand)
 
 - **`openrpg-script`:** decide whether the existing expression DSL is sufficient or a larger deterministic sandbox is justified. Evaluate Rhai only with strict capability and execution limits.
 - **`openrpg-world`:** define spatial coordinates, area graph and query contracts before procedural generation or placement APIs.
@@ -173,14 +180,15 @@ The following GitHub issues are to be created after the roadmap and technical se
 | Deterministic tick scheduler and queued work | P0 | 1 | Pending |
 | Integrate stats, inventory and equipment | P1 | 2 | Pending |
 | Integrate abilities, effects, statuses and combat | P1 | 2 | Pending |
-| Integrate progression, quests, dialogue, world, factions, economy, encounters and loot | P1 | 2 | Pending |
-| Engine-wide saves, validation and migrations | P1 | 3 | Pending |
-| Content boot pipeline, strict validation and mod resolution | P1 | 3 | Pending |
-| CI, deterministic replay, fuzz/property tests and security limits | P1 | 4 | Pending |
-| Extract optional crates and establish compatibility/version policy | P2 | 5 | Pending |
-| Scope optional scripting, spatial world, networking and bindings | P2 | 6 | Pending |
-| Optional graphical trace/event/balance tooling | P3 | 4 | Pending |
-| Correct Cargo repository metadata | P3 | 4 | Pending |
+| Integrate progression, quests and world flags | P1 | 2 | Pending |
+| Integrate dialogue, factions, economy, encounters and loot | P2 | 3 | Pending |
+| Engine-wide saves, validation and migrations | P1 | 4 | Pending |
+| Content boot pipeline, strict validation and mod resolution | P1 | 4 | Pending |
+| CI, deterministic replay, fuzz/property tests and security limits | P1 | 5 | Pending |
+| Extract optional crates and establish compatibility/version policy | P2 | 6 | Pending |
+| Scope optional scripting, spatial world, networking and bindings | P2 | 7 | Pending |
+| Optional graphical trace/event/balance tooling | P3 | 5 | Pending |
+| Correct Cargo repository metadata | P3 | 5 | Pending |
 
 ## Dependency graph
 
@@ -188,12 +196,13 @@ The following GitHub issues are to be created after the roadmap and technical se
 flowchart TD
   A[Phase 0: contracts] --> B[Phase 1: engine lifecycle]
   B --> C[Phase 2: integrated mechanics]
-  B --> D[Phase 3: content and saves]
+  B --> D[Phase 3: remaining domain systems]
   C --> D
-  C --> E[Phase 4: reliability and tooling]
+  C --> E[Phase 4: content and saves]
   D --> E
-  E --> F[Phase 5: package extraction and stable API]
-  F --> G[Phase 6: optional script, world, net and bindings]
+  E --> F[Phase 5: reliability and tooling]
+  F --> G[Phase 6: package extraction and stable API]
+  G --> H[Phase 7: optional script, world, net and bindings]
 ```
 
 ## Verification strategy
