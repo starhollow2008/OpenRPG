@@ -166,7 +166,7 @@ Build the boot pipeline that reads configured content roots, parses TOML/YAML/JS
 
 Register per-system serializers and versions; include active domain state and RNG algorithm metadata; validate a complete candidate snapshot and references before swapping it into the live engine. Validate save envelopes at every public deserialization/migration boundary and reject invalid RNG states rather than silently reseeding.
 
-**Dependencies:** Phases 1–3 and the module/state contracts from Phase 0.
+**Dependencies:** Phases 1–4 and the module/state contracts from Phase 0; Phase 4 supplies the content/schema metadata that saves must validate.
 **Exit criteria:** every integrated system round-trips; invalid or incompatible saves fail without mutating live state; a mid-combat save reload reproduces subsequent events, patches and RNG output.
 
 ### Phase 6 — Establish reliability and developer workflow (L)
