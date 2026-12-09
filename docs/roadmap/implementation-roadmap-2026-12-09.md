@@ -1,8 +1,10 @@
 # OpenRPG implementation roadmap
 
-**Assessment date:** 2026-12-09  
-**Specification:** [`openrpg-spec.md`](../../openrpg-spec.md), version `0.3.0-draft` (Pre-RFC)  
-**Assessed revision:** `1617e98` (`feat(core): implement RPG mechanics foundation`)  
+**Assessment date:** 2026-12-09
+
+**Specification:** [`openrpg-spec.md`](../../openrpg-spec.md), version `0.3.0-draft` (Pre-RFC)
+
+**Assessed revision:** `1617e98` (`feat(core): implement RPG mechanics foundation`)
 **Scope:** Repository and specification assessment, technical research, sequencing and issue planning. No product implementation or runtime verification was performed.
 
 ## Executive summary
@@ -136,49 +138,49 @@ Decide the canonical engine-owned state model, command/query API, transaction bo
 
 Implement module registration callbacks and registry freeze; reject duplicate command registrations; add a consistent read-only query surface; make command execution atomic over the state exposed to handlers (including RNG if commands are allowed to consume it); wire hooks/resolvers/middleware/interceptors into explicit phases; implement patch application/replay; and build deterministic fixed-step scheduling with queued commands and registered tick handlers. Define event listener panic/reentrancy behavior and preserve exactly-once dispatch after commit.
 
-**Dependencies:** Phase 0.  
+**Dependencies:** Phase 0.
 **Exit criteria:** a module can register a command, read-only query, tick handler, event hook and serializer; boot rejects duplicate/incompatible registrations and freezes registries; a failing command leaves all transaction-owned state unchanged; committed events dispatch exactly once; fixed-step replay produces the same outputs from the same seed and command log.
 
 ### Phase 2 — Integrate the MVP mechanics (XL)
 
 Move the existing standalone domain types behind engine-owned system state and registered commands/queries/events. Prioritize the explicit MVP set in spec §48: stats/resources, inventory/equipment, abilities/effects/statuses, deterministic turn-based combat, progression, quests and world flags. Keep the deterministic turn-based combat resolver as the first supported mode; treat other combat modes as later extensions unless product scope changes.
 
-**Dependencies:** Phase 1. Domain groups can be implemented in parallel once the shared contract is stable.  
+**Dependencies:** Phase 1. Domain groups can be implemented in parallel once the shared contract is stable.
 **Exit criteria:** representative end-to-end gameplay flows run only through OpenRPG commands and queries; all state changes emit consistent events and patches; domain systems participate in tick scheduling and transactional rollback.
 
 ### Phase 3 — Integrate the remaining core domain systems (L)
 
 Bring dialogue, factions/reputation, economy/vendors, encounters and loot into the same engine-owned state and command/query/event lifecycle. These systems are part of the full specification and Milestone 7, but are outside the explicit MVP list in §48. Preserve their current standalone APIs where useful while adding end-to-end integration.
 
-**Dependencies:** Phases 1–2.  
+**Dependencies:** Phases 1–2.
 **Exit criteria:** dialogue consequences, faction changes, vendor transactions, encounter completion and loot rewards produce transactional state changes, events, patches and traces through the public engine API.
 
 ### Phase 4 — Complete content loading and validation (L)
 
 Build the boot pipeline that reads configured content roots, parses TOML/YAML/JSON packs, validates domain schemas and references, checks localization and resolves mod dependency/override/conflict rules. Add file-size, entry-count and collection limits at untrusted content boundaries. This work can proceed after Phase 0 contracts while domain integration continues.
 
-**Dependencies:** Phase 0; parallel with Phases 1–3 where contracts permit.  
+**Dependencies:** Phase 0; parallel with Phases 1–3 where contracts permit.
 **Exit criteria:** invalid content fails before boot with path-specific diagnostics; explicit mod overrides resolve deterministically; configured formats and strict domain validation behave consistently in CLI and runtime.
 
 ### Phase 5 — Complete engine-wide saves and migrations (L)
 
 Register per-system serializers and versions; include active domain state and RNG algorithm metadata; validate a complete candidate snapshot and references before swapping it into the live engine. Validate save envelopes at every public deserialization/migration boundary and reject invalid RNG states rather than silently reseeding.
 
-**Dependencies:** Phases 1–3 and the module/state contracts from Phase 0.  
+**Dependencies:** Phases 1–3 and the module/state contracts from Phase 0.
 **Exit criteria:** every integrated system round-trips; invalid or incompatible saves fail without mutating live state; a mid-combat save reload reproduces subsequent events, patches and RNG output.
 
 ### Phase 6 — Establish reliability and developer workflow (L)
 
 Add basic CI early for formatting, Clippy, workspace checks/tests and release builds; implement the required event-log and rule-trace viewers; then implement command-log replay and deterministic golden fixtures; add property/fuzz tests for content parsing, expression parsing, identifiers, mod graphs, patch paths and command sequences; harden untrusted save size and structure limits. Expand CLI diagnostics and integration documentation. Correct package metadata to point to the actual repository. Keep graphical editors, balance reports and scenario tools in the optional tooling issue.
 
-**Dependencies:** Basic CI can start in Phase 1; replay and fuzz coverage build on Phases 1–5.  
+**Dependencies:** Basic CI can start in Phase 1; replay and fuzz coverage build on Phases 1–5.
 **Exit criteria:** required checks run automatically on pull requests; replay fixtures are stable; fuzz/property coverage exercises untrusted parsers and state transitions; docs demonstrate a complete frontend integration flow.
 
 ### Phase 7 — Extract opt-in packages and stabilize 1.0 contracts (L–XL)
 
 After engine APIs settle, extract systems into the spec's optional package boundaries with declared dependencies and independent compatibility tests. Define API/content/save/plugin/CLI version policy, release notes and migration guidance. Decide the first official binding based on a real integration use case. If Phase 0 decides that separate opt-in crates are required for the MVP, move the package skeleton and core/domain boundary work earlier, immediately after the registrar and state contracts are stable.
 
-**Dependencies:** Phases 1–6.  
+**Dependencies:** Phases 1–6.
 **Exit criteria:** a consumer can depend on core plus a selected subset of domain packages; unused systems are not mandatory; compatibility and migration promises are documented and tested.
 
 ### Phase 8 — Optional advanced packages (XL, staged by product demand)
