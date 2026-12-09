@@ -25,7 +25,7 @@ The recommended sequence is to define the engine contracts, integrate the existi
 | Tests | Six integration-test files and 109 `#[test]` attributes across source and tests |
 | Tooling | CLI for content/config validation, save inspection, loot/combat simulation, rule traces, quest/dialogue checks, migration manifest checks and mod checks |
 | CI/release | No `.github` directory or checked-in CI/release workflow |
-| GitHub | `starhollow2008/OpenRPG`; at assessment start there were no existing issues or pull requests. This workflow created issues #1–#19; no pull request was created. Existing standard labels were reused. |
+| GitHub | `starhollow2008/OpenRPG`; at assessment start there were no existing issues or pull requests. This workflow created issues #1–#20; no pull request was created. Existing standard labels were reused. |
 | Package metadata | Workspace `repository` currently points to `https://github.com/vyroxat/OpenRPG`, while the configured Git remote is `starhollow2008/OpenRPG` |
 
 The repository recommends Cargo checks, tests, release build, formatting and Clippy in `README.md` and `docs/tooling.md`. This assessment did not run those commands. The research worker environment did not have `cargo` available on `PATH`; no build or test result is claimed here.
@@ -41,7 +41,7 @@ Status meanings: **Complete** means the requirement is supported by a concrete i
 | §5 | Target users | Aligned | The headless backend is suitable for the listed developer/designer/tool/server/mod audiences, but there are no official bindings or dedicated designer-facing editors yet. |
 | §7 | Rust reference direction and bindings | Partial | Cargo workspace and Rust 2024 crate establish the reference implementation. Official TypeScript, Python and GDScript bindings are absent and their priority remains open. |
 | §8 | Mandatory core plus opt-in packages | Partial | Only `openrpg-core` exists; all domain modules are compiled into it. No independent opt-in crates or package-level version boundaries exist. |
-| §9 | Module registration lifecycle | Partial | `ModuleDescriptor` and dependency sorting exist (`module.rs`, `engine.rs::boot`); no module registration callback, module-owned system registration or module version compatibility checks. |
+| §9 | Module registration lifecycle | Partial | `ModuleDescriptor` and dependency sorting exist (`module.rs`, `engine.rs::boot`); no module registration callback, module-owned system registration, module version compatibility checks, migration registration or debug trace provider registration. The missing registrar capabilities are specified in #2. |
 | §10 | Content, rules, state and integration layers | Partial | Data types exist across modules, but the integration layer does not consistently own or expose domain state and behavior. |
 | §11 | Fixed/variable tick model and scheduled work | Partial | `engine.rs::tick` increments a counter and drains queues. No fixed-step accumulator, queued command processing, tick handlers, status/cooldown scheduling, delayed effects or ATB timing. `tick_rate_ms` is parsed but not applied by the engine. |
 | §12.1–12.2 | Commands and structured results | Partial | Generic command handlers, metadata, events, patches and errors exist. Built-in domain commands are not registered; failures only roll back the limited state currently exposed by `CommandContext`. `CommandSuccess` returns events/patches but not the optional snapshot/trace payload described by the spec. |
@@ -51,18 +51,18 @@ Status meanings: **Complete** means the requirement is supported by a concrete i
 | §12.6 | Read-only query API | Partial | Direct registry getters exist. There is no consistent engine-owned query facade for the listed stats, inventory, abilities, quests, dialogue and vendor queries. |
 | §13 | Entity/component model | Partial | Entity registry, tags, metadata and a custom component-schema API exist, but `ComponentRegistry` is empty by default and none of the 15 built-in component families are registered. Position and AIBehavior components are absent; several other families live only as standalone domain structs. |
 | §14 | Stats and resources | Partial | `StatBlock` supports base values, flat/percentage modifiers and bounds, with resource primitives. Categorical stat values, modifier priorities/configurable stacking, source tracking, tags/scaling groups and derived formula integration remain incomplete. |
-| §15 | Progression | Partial | XP/level and skill-tree/perk primitives exist. Skill-use, milestone, class/multiclass/classless and reputation/story-gated progression models are not comprehensively represented or integrated. |
+| §15 | Progression | Partial | XP/level and skill-tree/perk primitives exist. Skill-use, milestone, class/multiclass/classless and reputation/story-gated progression models are not comprehensively represented or integrated; #7 explicitly covers each model. |
 | §16 | Inventory | Partial | Templates, instances, stacks, containers, limits, ownership, binding and transfer/consumption primitives exist. Engine command/query integration and save coverage are missing. |
 | §17 | Equipment | Partial | Slots/groups, requirements, modifiers, passives, sets and durability exist. Engine integration and save coverage are missing. |
-| §§18–19 | Abilities, effects and statuses | Partial | Costs, cooldowns, targeting, effect resolution and status duration/stack/tick/immunity/periodic primitives exist. Summon, forced movement, item creation/destruction, quest/world/dialogue effects, availability/interrupt rules, dispel/resistance and engine tick integration remain incomplete; ability availability and interrupt behavior are tracked in #6. |
-| §20 | Combat | Partial | Standalone deterministic turn-based `CombatSession` exists. Other listed modes are not implemented; hit/miss/crit/block/dodge, AI, reward and positioning resolver contracts need review and integration. |
-| §21 | Quests | Partial | Quest definitions, objective graphs, prerequisites, progress, event matching, failure and outcome selection exist. Timed expiry, all listed objective types (including complete-skill-check), item/XP reward execution and automatic engine event/transaction integration remain. |
+| §§18–19 | Abilities, effects and statuses | Partial | Costs, cooldowns, targeting, effect resolution and status duration/stack/tick/immunity/periodic primitives exist. Charges, conditions, scaling/tags and engine integration remain incomplete; summon, forced movement, item creation/destruction, quest/world/dialogue effects, availability/interrupt rules, dispel/resistance and explicit expiration events are tracked in #6. |
+| §20 | Combat | Partial | Standalone deterministic turn-based `CombatSession` exists. Default hit/miss/crit/block/dodge, AI selection, rewards and combat traces need integration in #6. Active Time Battle, real-time with pause, real-time discrete action resolution, tactical grid and theater-of-the-mind modes remain; party and one-on-one configurations and mode-specific resolver contracts are tracked in #20. |
+| §21 | Quests | Partial | Quest definitions, objective graphs, prerequisites, progress, event matching, failure and outcome selection exist. Timed expiry, complete support for all nine listed objective types, item/XP reward execution and automatic engine event/transaction integration remain; tracked in #7. |
 | §22 | Dialogue | Partial | Validated graphs, sessions, fact/flag/variable/reputation/quest/history conditions, consequences and history exist. Consequences are returned as data for the host to apply; deterministic skill checks, engine command integration and complete localization flow remain. Tracked in #8. |
 | §23 | World state | Partial | Flat flags and scoped global/entity/region/faction values with history, patches and events exist. Timed world events and scheduler integration remain. |
 | §24 | Factions and reputation | Partial | Definitions, membership, reputation and relationship primitives exist. Event-driven updates and integration with dialogue, vendor pricing and combat need wiring through #8 and #9. |
 | §25 | Economy and vendors | Partial | Multiple currencies, balances, price modifiers, vendor state, trade and restock primitives exist. Engine transaction, tick scheduling, event/save integration, reputation discounts and a deterministic barter/price resolver hook remain; tracked in #9. |
-| §26 | Encounters | Partial | Definitions, spawn groups, scaling, conditions and completion state exist. Integration with combat, quests, loot and world state remains. |
-| §27 | Loot | Partial | Weighted tables, conditions, quantity ranges, rarity, unique-item rules, context-aware seeded generation and simulation exist in the domain module. The CLI simulator is a simpler ID/weight single-drop tool and does not expose the full domain model; engine reward integration remains. Full CLI simulation is tracked in #18. |
+| §26 | Encounters | Partial | Definitions, spawn groups, scaling, conditions and completion state exist. All seven encounter types, failure handling and integration with combat, quests, loot and world state remain; tracked in #9. |
+| §27 | Loot | Partial | Weighted tables, conditions, quantity ranges, rarity, unique-item rules, context-aware seeded generation and simulation exist in the domain module. The existing CLI has a basic weighted-roll distribution simulator; engine reward integration and a Milestone 7 CLI path over domain loot tables are tracked in #9. Full domain-feature CLI coverage is a later Milestone 8 expansion in #18. |
 | §28 | Scripting package | Planned | Bounded formula/condition expression evaluation exists. The optional `openrpg-script` package and designer-authored action runtime do not exist. |
 | §29 | Spatial world package | Planned | `world.rs` stores scoped facts; it is not the planned area graph/spatial query/procedural generation package. |
 | §30 | Networking package | Planned | No networking crate or multiplayer transport exists. The spec defers it until deterministic single-process simulation is proven. |
@@ -74,7 +74,7 @@ Status meanings: **Complete** means the requirement is supported by a concrete i
 | §36 | Rules runtime | Partial | Bounded arithmetic/boolean expression parsing, custom functions and traces exist. Rule priority, general condition context and resolver integration remain incomplete. |
 | §37 | Plugin and extension model | Partial | Hooks, resolver and middleware registries exist as standalone APIs. They need defined lifecycle phases, execution wiring, rollback semantics and module registration. Dynamic code loading is not required by the spec and should remain opt-in/trusted. |
 | §§38–39 | Public API and frontend integration | Partial | Rust APIs and debug-world snippets exist. The documented end-to-end frontend flow cannot yet be completed through a single engine-owned command/query/state surface; official bindings are absent. |
-| §40 | Debugging and tooling | Partial | The content validator, state inspector, combat/quest/dialogue validators and migration checker exist. `EventLog` is only an in-memory helper and has no engine history/CLI viewer; `rule-trace` evaluates formula subexpressions rather than explaining command outcomes. Required event-log and rule-trace viewers are missing. The CLI loot simulator also lacks full domain loot features. Visual editors, encounter simulator, mod conflict inspector and hot reload are nice-to-have; balance report basics and a scenario runner are also listed in Milestone 8. |
+| §40 | Debugging and tooling | Partial | The content validator, state inspector, combat/quest/dialogue validators, migration checker and a basic weighted-roll loot distribution CLI exist. `EventLog` is only an in-memory helper and has no engine history/CLI viewer; `rule-trace` evaluates formula subexpressions rather than explaining command outcomes. Required event-log and rule-trace viewers are missing. #9 completes the Milestone 7 baseline loot simulator against domain loot tables; #18 expands it to the full domain model and adds Milestone 8 balance/scenario tools. Visual editors, encounter simulator, mod conflict inspector and hot reload are nice-to-have. |
 | §41 | Testing strategy | Partial | Unit and integration tests cover core mechanics. Full command-log replay, property/fuzz tests, plugin behavior conformance and multiplayer determinism harnesses are absent. Plugin conformance is assigned to #3; replay, property/fuzz and two-instance authoritative determinism checks are assigned to #12. |
 | §42 | Multiplayer readiness | Partial | Seeded RNG, serializable patch types and headless APIs are foundations. The event log is not engine-owned or replayed; durable event-log persistence is an open §52 decision. Complete state serialization, deterministic command replay, authoritative state queries and prediction/authority boundaries are not yet established. Replay/event diagnostics are tracked in #12 and #17; future transport/authority boundaries are scoped in #14. |
 | §43 | Modding | Partial | Manifests, basic dependency ordering, namespace checks and conflict declarations exist. There is no complete pack loader/override resolver; version parsing is a small custom subset of SemVer. |
@@ -83,7 +83,7 @@ Status meanings: **Complete** means the requirement is supported by a concrete i
 | §46 | Security | Partial | Formula evaluation is bounded and no arbitrary script execution exists. External file input limits, full save validation, mod override validation and a clear trust boundary need strengthening. |
 | §47 | Versioning | Partial | Crate version is `0.1.0` and save schema version/migration helpers exist, but there is no documented engine/module/content/save/plugin compatibility policy or integrated migration/release process. |
 | §48 | MVP | Partial | Most named systems have standalone primitives, but the required integrated deterministic engine, complete saves, CLI validation path and basic integration experience are not yet delivered. |
-| §49 | Milestones | Partial | The roadmap maps work packages to the specification's ten milestone gates, but GitHub issues do not use milestone metadata or release gates yet. |
+| §49 | Milestones | Complete | All ten specification milestones are mapped to implementation phases, issues and proposed versions. GitHub milestone objects are not configured because the repository has no existing milestones; tracker metadata is not a specification requirement. |
 | §50 | Version roadmap | Partial | This document maps the proposed 0.1–1.0 versions to implementation phases. The repository has not adopted that release plan yet; the current crate version remains `0.1.0`. |
 | §51 | Success criteria | Partial | The full criteria are not met: there is no demonstrated end-to-end flow through one command/query/event/patch/save contract, no complete replayable command log, no verified data-only mod-without-fork workflow, and no two distinct consumer RPG examples. The mod workflow is assigned to #10 and distinct consumer examples to #13. |
 | §52 | Open design questions | Clarify | Binding priority, file-format guarantees, script timing, event-log persistence, dynamic plugin policy, ATB ordering, stable content schema and future world/network guarantees need explicit decisions. |
@@ -136,12 +136,12 @@ Decide the canonical engine-owned state model, command/query API, transaction bo
 
 ### Phase 1 — Complete the engine lifecycle (XL)
 
-Implement module registration callbacks and registry freeze; reject duplicate command and component-schema registrations; add a consistent read-only query surface; make command execution atomic over the state exposed to handlers (including RNG if commands are allowed to consume it); wire hooks/resolvers/middleware/interceptors into explicit phases and cover their ordering/failure semantics with plugin behavior tests; implement patch application/replay; and build deterministic fixed-step scheduling with queued commands and registered tick handlers. Carry typed accessibility metadata through common event, input-request and result contracts. Define event listener panic/reentrancy behavior and preserve exactly-once dispatch after commit.
+Implement module registration callbacks and registry freeze; register system serializers, migrations, validators, tick handlers, interceptors and debug trace providers; reject duplicate command and component-schema registrations; add a consistent read-only query surface; make command execution atomic over the state exposed to handlers (including RNG if commands are allowed to consume it); wire hooks/resolvers/middleware/interceptors into explicit phases and cover their ordering/failure semantics with plugin behavior tests; implement patch application/replay; and build deterministic fixed-step scheduling with queued commands and registered tick handlers. Carry typed accessibility metadata through common event, input-request and result contracts. Define event listener panic/reentrancy behavior and preserve exactly-once dispatch after commit.
 
 **Dependencies:** Phase 0.
 Basic CI is started in parallel through issue #19.
 
-**Exit criteria:** a module can register a command, read-only query, tick handler, event hook and serializer; boot rejects duplicate/incompatible registrations and freezes registries; all 15 built-in component families have registered schemas and duplicate schema IDs fail; plugin behavior tests prove extension ordering and failure semantics; a failing command leaves all transaction-owned state unchanged; committed events dispatch exactly once; common event/request/result payloads expose accessibility metadata where applicable; fixed-step replay produces the same outputs from the same seed and command log.
+**Exit criteria:** a module can register a command, read-only query, tick handler, event hook, interceptor, validator, serializer, migration and debug trace provider; boot rejects duplicate/incompatible registrations and freezes registries; all 15 built-in component families have registered schemas and duplicate schema IDs fail; plugin behavior tests prove extension ordering and failure semantics; a failing command leaves all transaction-owned state unchanged; committed events dispatch exactly once; common event/request/result payloads expose accessibility metadata where applicable; fixed-step replay produces the same outputs from the same seed and command log.
 
 ### Phase 2 — Integrate the MVP mechanics (XL)
 
@@ -155,7 +155,7 @@ Move the existing standalone domain types behind engine-owned system state and r
 Bring dialogue, factions/reputation, economy/vendors, encounters and loot into the same engine-owned state and command/query/event lifecycle. Integrate dialogue/faction command flows first (#8), then connect faction reputation to vendor pricing and trade rules in #9. These systems are part of the full specification and Milestone 7, but are outside the explicit MVP list in §48. Preserve their current standalone APIs where useful while adding end-to-end integration.
 
 **Dependencies:** Phases 1–2; #9 follows #8 for faction-aware vendor pricing and combat/encounter consumers.
-**Exit criteria:** dialogue consequences, faction changes, vendor transactions, encounter completion and loot rewards produce transactional state changes, events, patches and traces through the public engine API.
+**Exit criteria:** dialogue consequences, faction changes, vendor transactions, encounter completion and loot rewards produce transactional state changes, events, patches and traces through the public engine API; the Milestone 7 loot simulator runs seeded domain loot tables repeatedly and reports drop distributions.
 
 ### Phase 4 — Complete content loading and validation (L)
 
@@ -171,18 +171,18 @@ Register per-system serializers and versions; include active domain state and RN
 **Dependencies:** Phases 1–4 and the module/state contracts from Phase 0; Phase 4 supplies the content/schema metadata that saves must validate.
 **Exit criteria:** every integrated system round-trips in a full snapshot; partial snapshots select only registered systems and preserve omitted systems on restore; invalid or incompatible saves fail without mutating live state; a mid-combat save reload reproduces subsequent events, patches and RNG output.
 
-### Phase 6 — Establish reliability and developer workflow (L)
+### Phase 6 — Establish reliability and developer workflow (L–XL)
 
-Basic CI for formatting, Clippy, workspace checks/tests and release builds is tracked separately in issue #19 and starts during Phase 1. Phase 6 first implements the required event-log and rule-trace viewers (#17), then command-log replay, deterministic golden fixtures, property/fuzz tests, a two-instance multiplayer determinism harness and untrusted input hardening (#12), followed by Milestone 8 balance reports, deterministic scenario testing and the full-featured loot simulator CLI (#18). Expand CLI diagnostics and integration documentation. Correct package metadata through independent issue #16. Keep graphical editors, encounter simulation, mod conflict inspection and hot reload in the optional tooling issue (#15).
+Basic CI for formatting, Clippy, workspace checks/tests and release builds is tracked separately in issue #19 and starts during Phase 1. Phase 6 first implements the required event-log and rule-trace viewers (#17), then command-log replay, deterministic golden fixtures, property/fuzz tests, a two-instance multiplayer determinism harness and untrusted input hardening (#12), followed by Milestone 8 balance reports, deterministic scenario testing and the full-featured loot simulator CLI (#18). Complete the remaining combat modes from #20 after the turn-based resolver, tick scheduler and shared command contracts are stable. Expand CLI diagnostics and integration documentation. Correct package metadata through independent issue #16. Keep graphical editors, encounter simulation, mod conflict inspection and hot reload in the optional tooling issue (#15).
 
-**Dependencies:** CI issue #19 starts in Phase 1; viewer work depends on the command/query and tick contracts; replay and fuzz coverage build on Phases 1–5 and the event/trace contracts from #17; #18 follows #12 and #17.
-**Exit criteria:** required checks run automatically on pull requests; event and rule trace viewers expose committed engine outcomes; scenario and balance reports are deterministic; replay fixtures and two-instance authoritative determinism checks are stable; fuzz/property coverage exercises untrusted parsers and state transitions; plugin conformance tests cover extension behavior and failure semantics; representative command/tick and loot benchmarks establish performance baselines; docs demonstrate a complete frontend integration flow.
+**Dependencies:** CI issue #19 starts in Phase 1; viewer work depends on the command/query and tick contracts; replay and fuzz coverage build on Phases 1–5 and the event/trace contracts from #17; #18 follows #12 and #17; #20 follows #4 and #6 and also requires the shared transaction/extension contracts from #1 and #3.
+**Exit criteria:** required checks run automatically on pull requests; event and rule trace viewers expose committed engine outcomes; scenario and balance reports are deterministic; replay fixtures and two-instance authoritative determinism checks are stable; fuzz/property coverage exercises untrusted parsers and state transitions; the plugin conformance suite established in Phase 1 runs as part of the full reliability suite; representative command/tick and loot benchmarks establish performance baselines; docs demonstrate a complete frontend integration flow.
 
 ### Phase 7 — Extract opt-in packages and stabilize 1.0 contracts (L–XL)
 
 After engine APIs settle, extract systems into the spec's optional package boundaries with declared dependencies and independent compatibility tests. Define API/content/save/plugin/CLI version policy, release notes and migration guidance. Decide the first official binding based on a real integration use case. If Phase 0 decides that separate opt-in crates are required for the MVP, move the package skeleton and core/domain boundary work earlier, immediately after the registrar and state contracts are stable.
 
-**Dependencies:** Phases 1–6, including the required diagnostic and Milestone 8 tooling issues #17–#18 and CI issue #19. Optional graphical tooling #15 is not a 1.0 gate.
+**Dependencies:** Phases 1–6, including the required diagnostic and Milestone 8 tooling issues #17–#18, remaining specified combat modes #20 and CI issue #19. Optional graphical tooling #15 is not a 1.0 gate.
 **Exit criteria:** a consumer can depend on core plus a selected subset of domain packages; unused systems are not mandatory; compatibility and migration promises are documented and tested.
 
 ### Phase 8 — Optional advanced packages (XL, staged by product demand)
@@ -204,8 +204,8 @@ After engine APIs settle, extract systems into the spec's optional package bound
 | 4. Abilities, Effects and Statuses | 0.5.0 | Phase 2, issue #6. |
 | 5. Combat | 0.5.0 | Phase 2, issue #6; deterministic turn-based resolver is the first mode. |
 | 6. Progression, Quests and World State | 0.6.0 | Phase 2, issue #7. |
-| 7. Dialogue, Factions, Economy, Encounters and Loot | 0.7.0 | Phase 3, issues #8–#9. |
-| 8. Tooling and Migration | 0.8.0 | Phases 5–6, issues #11–#12, #17 and #18; optional graphical tools are issue #15. |
+| 7. Dialogue, Factions, Economy, Encounters and Loot | 0.7.0 | Phase 3, issues #8–#9; #9 delivers the required baseline loot simulator. |
+| 8. Tooling and Migration | 0.8.0 | Phases 5–6, issues #11–#12, #17 and #18; #18 expands the loot CLI and adds balance/scenario tooling; optional graphical tools are issue #15. |
 | 9. Plugin and Modding API | 0.9.0 | Phases 1, 4 and 6: issues #2–#3, #10 and #12. |
 | 10. Planned Advanced Packages | Post-1.0 exploration | Phase 8, issue #14. |
 | Stable core API and schema compatibility | 1.0.0 | Phase 7, issue #13, after the integrated engine and compatibility tests are stable. |
@@ -227,6 +227,7 @@ Issues are created in `starhollow2008/OpenRPG`. The issue bodies include specifi
 | Integrate progression, quests and world flags | P1 | 2 | [#7](https://github.com/starhollow2008/OpenRPG/issues/7) |
 | Integrate dialogue and faction reputation | P2 | 3 | [#8](https://github.com/starhollow2008/OpenRPG/issues/8) |
 | Integrate economy, encounters and loot | P2 | 3 | [#9](https://github.com/starhollow2008/OpenRPG/issues/9) |
+| Implement remaining combat modes and resolver strategies | P2 | 6 | [#20](https://github.com/starhollow2008/OpenRPG/issues/20) |
 | Content boot pipeline, strict validation and mod resolution | P1 | 4 | [#10](https://github.com/starhollow2008/OpenRPG/issues/10) |
 | Engine-wide saves, validation and migrations | P1 | 5 | [#11](https://github.com/starhollow2008/OpenRPG/issues/11) |
 | Deterministic replay, multiplayer determinism, fuzz/property tests, input hardening and benchmarks | P1 | 6 | [#12](https://github.com/starhollow2008/OpenRPG/issues/12) |
@@ -252,7 +253,8 @@ flowchart TD
   D --> F
   E --> F
   F --> G
-  G --> H[Phase 7: package extraction and stable API]
+  G --> J[Remaining combat modes #20]
+  J --> H[Phase 7: package extraction and stable API]
   H --> I[Phase 8: optional script, world, net and bindings]
 ```
 
@@ -285,7 +287,7 @@ The roadmap should be considered complete only when the following evidence exist
 | Rust/Cargo checks unavailable in worker shell | Medium | Run the documented verification commands in the repository's configured development environment before implementation PRs are accepted. |
 | Official bindings and advanced packages have no priority decision | Low for MVP | Defer until a concrete consumer and stable core contract exist. |
 
-Open questions from spec §52 that should be resolved in Phase 0 or Phase 7: first official binding; whether all three content formats are guaranteed in the first release; snapshot-only versus snapshot plus event-log persistence; static versus dynamic trusted plugins; ATB tie/sub-tick ordering; minimum stable content schema; and the guarantees of future world/network packages.
+The working reference direction is Rust-first with the existing bounded formula/condition DSL; §1 records the ADR that must ratify that choice and decide whether a larger script runtime should move earlier. The eventual package target remains a mandatory core plus independently versioned opt-in packages; only the timing of the initial MVP crate split is open. Other §52 decisions to resolve in Phase 0 or Phase 7 are: first official binding; whether all three content formats are guaranteed in the first release; snapshot-only versus snapshot plus event-log persistence; static versus dynamic trusted plugins; ATB tie/sub-tick ordering; minimum stable content schema; and the guarantees of future world/network packages.
 
 ## Sources
 
