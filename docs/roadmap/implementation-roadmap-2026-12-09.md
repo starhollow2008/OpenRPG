@@ -7,7 +7,7 @@
 
 ## Executive summary
 
-OpenRPG has a substantial Rust mechanics prototype. The single `openrpg-core` crate contains entity/component storage, content parsing, stats/resources, inventory, equipment, abilities/effects/statuses, turn-based combat, progression, quests, dialogue, world facts, factions, economy, encounters, loot, formula evaluation, extension registries, mod manifest checks, localization, save helpers and a CLI. The repository has 35 Rust source files, six integration-test files and 109 `#[test]` attributes.
+OpenRPG has a substantial Rust mechanics prototype. The single `openrpg-core` crate contains entity/component storage, content parsing, stats/resources, inventory, equipment, abilities/effects/statuses, turn-based combat, progression, quests, dialogue, world facts, factions, economy, encounters, loot, formula evaluation, extension registries, mod manifest checks, localization, save helpers and a CLI. The repository has 36 Rust source files, six integration-test files and 109 `#[test]` attributes.
 
 The main gap is integration. Most domain systems are standalone value APIs. The engine does not yet own their runtime state or expose them through a common command/query/event/patch lifecycle. `tick()` only increments the logical tick and drains pending output. Engine snapshots omit domain-system state. The extension registries are exposed but not wired into normal command execution. These gaps prevent the current prototype from meeting the specification's MVP promise of a cohesive, serializable and deterministic mechanics engine.
 
@@ -19,7 +19,7 @@ The recommended sequence is to define the engine contracts, integrate the existi
 | --- | --- |
 | Git | Clean working tree; `main` at `1617e98`, matching `origin/main` |
 | Workspace | Rust 2024; one workspace member, `crates/openrpg-core` |
-| Source | 35 Rust source files; domain modules are exported from `src/lib.rs` |
+| Source | 36 Rust source files; domain modules are exported from `src/lib.rs` |
 | Tests | Six integration-test files and 109 `#[test]` attributes across source and tests |
 | Tooling | CLI for content/config validation, save inspection, loot/combat simulation, rule traces, quest/dialogue checks, migration manifest checks and mod checks |
 | CI/release | No `.github` directory or checked-in CI/release workflow |
@@ -35,7 +35,7 @@ Status meanings: **Complete** means the requirement is supported by a concrete i
 | Spec section | Requirement area | Status | Evidence and remaining work |
 | --- | --- | --- | --- |
 | §§1–6 | Headless mechanics engine and presentation separation | Partial | No renderer or frontend dependencies are present. Domain APIs are headless, but the engine integration surface is incomplete. |
-| §7 | Rust reference direction | Complete | Cargo workspace and Rust 2024 crate exist. Official TypeScript, Python and GDScript bindings remain future work / clarification. |
+| §7 | Rust reference direction and bindings | Partial | Cargo workspace and Rust 2024 crate establish the reference implementation. Official TypeScript, Python and GDScript bindings are absent and their priority remains open. |
 | §8 | Mandatory core plus opt-in packages | Partial | Only `openrpg-core` exists; all domain modules are compiled into it. No independent opt-in crates or package-level version boundaries exist. |
 | §9 | Module registration lifecycle | Partial | `ModuleDescriptor` and dependency sorting exist (`module.rs`, `engine.rs::boot`); no module registration callback, module-owned system registration or module version compatibility checks. |
 | §10 | Content, rules, state and integration layers | Partial | Data types exist across modules, but the integration layer does not consistently own or expose domain state and behavior. |
@@ -79,8 +79,11 @@ Status meanings: **Complete** means the requirement is supported by a concrete i
 | §46 | Security | Partial | Formula evaluation is bounded and no arbitrary script execution exists. External file input limits, full save validation, mod override validation and a clear trust boundary need strengthening. |
 | §47 | Versioning | Partial | Crate version is `0.1.0` and save schema version/migration helpers exist, but there is no documented engine/module/content/save/plugin compatibility policy or integrated migration/release process. |
 | §48 | MVP | Partial | Most named systems have standalone primitives, but the required integrated deterministic engine, complete saves, CLI validation path and basic integration experience are not yet delivered. |
-| §§49–51 | Milestones, roadmap and success criteria | Partial | The spec defines milestones and success criteria; the current repository has no implementation roadmap tracking the remaining integration work. |
+| §49 | Milestones | Partial | The specification defines milestone gates, but no repository milestones or release gates map implementation work to them yet. The phases in this document provide an initial dependency-aware sequence. |
+| §50 | Version roadmap | Partial | This document adds an implementation roadmap; the spec's proposed version-by-version 0.1–1.0 roadmap still needs to be reconciled with the actual crate version `0.1.0` and milestone gates. |
+| §51 | Success criteria | Partial | The full criteria are not met: there is no demonstrated end-to-end flow through one command/query/event/patch/save contract, no complete replayable command log, and no verified mod-without-fork workflow or multiple combat styles. |
 | §52 | Open design questions | Clarify | Binding priority, file-format guarantees, script timing, event-log persistence, dynamic plugin policy, ATB ordering, stable content schema and future world/network guarantees need explicit decisions. |
+| §53 | Initial implementation direction | Partial | The Rust-first headless deterministic nucleus and many standalone mechanics exist. Module registration, domain integration, complete snapshots, content validation and command lifecycle remain unfinished. |
 
 ## Key architectural findings
 
