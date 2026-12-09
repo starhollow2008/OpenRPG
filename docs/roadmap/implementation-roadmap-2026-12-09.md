@@ -169,14 +169,14 @@ Register per-system serializers and versions; include active domain state and RN
 
 ### Phase 6 — Establish reliability and developer workflow (L)
 
-Add basic CI early for formatting, Clippy, workspace checks/tests and release builds; then implement command-log replay and deterministic golden fixtures; add property/fuzz tests for content parsing, expression parsing, identifiers, mod graphs, patch paths and command sequences; harden untrusted save size and structure limits. Expand CLI diagnostics and integration documentation. Correct package metadata to point to the actual repository.
+Add basic CI early for formatting, Clippy, workspace checks/tests and release builds; implement the required event-log and rule-trace viewers; then implement command-log replay and deterministic golden fixtures; add property/fuzz tests for content parsing, expression parsing, identifiers, mod graphs, patch paths and command sequences; harden untrusted save size and structure limits. Expand CLI diagnostics and integration documentation. Correct package metadata to point to the actual repository. Keep graphical editors, balance reports and scenario tools in the optional tooling issue.
 
 **Dependencies:** Basic CI can start in Phase 1; replay and fuzz coverage build on Phases 1–5.  
 **Exit criteria:** required checks run automatically on pull requests; replay fixtures are stable; fuzz/property coverage exercises untrusted parsers and state transitions; docs demonstrate a complete frontend integration flow.
 
 ### Phase 7 — Extract opt-in packages and stabilize 1.0 contracts (L–XL)
 
-After engine APIs settle, extract systems into the spec's optional package boundaries with declared dependencies and independent compatibility tests. Define API/content/save/plugin/CLI version policy, release notes and migration guidance. Decide the first official binding based on a real integration use case.
+After engine APIs settle, extract systems into the spec's optional package boundaries with declared dependencies and independent compatibility tests. Define API/content/save/plugin/CLI version policy, release notes and migration guidance. Decide the first official binding based on a real integration use case. If Phase 0 decides that separate opt-in crates are required for the MVP, move the package skeleton and core/domain boundary work earlier, immediately after the registrar and state contracts are stable.
 
 **Dependencies:** Phases 1–6.  
 **Exit criteria:** a consumer can depend on core plus a selected subset of domain packages; unused systems are not mandatory; compatibility and migration promises are documented and tested.
@@ -189,6 +189,24 @@ After engine APIs settle, extract systems into the spec's optional package bound
 - **Official bindings:** choose TypeScript, Python or GDScript based on an actual target integration and define cross-language deterministic serialization behavior.
 
 **Dependencies:** stable core, package contracts and deterministic replay from Phases 1–7. These packages are planned by the spec and are not blockers for the first cohesive single-process MVP.
+
+## Mapping to the specification milestones and versions
+
+| Spec milestone | Spec version | Roadmap work |
+| --- | --- | --- |
+| 1. Core Skeleton | 0.2.0 | Phases 0–1: module lifecycle, entity/component schemas, commands/events/interceptors, tick, RNG and validation foundation. |
+| 2. Content and State | 0.3.0 | Phase 4 and the baseline of Phase 5: content roots/formats/IDs/validation, snapshots, patches and save/load. Complete domain snapshot coverage finishes in Phase 5. |
+| 3. Stats, Inventory and Equipment | 0.4.0 | Phase 2, issue #5. |
+| 4. Abilities, Effects and Statuses | 0.5.0 | Phase 2, issue #6. |
+| 5. Combat | 0.5.0 | Phase 2, issue #6; deterministic turn-based resolver is the first mode. |
+| 6. Progression, Quests and World State | 0.6.0 | Phase 2, issue #7. |
+| 7. Dialogue, Factions, Economy, Encounters and Loot | 0.7.0 | Phase 3, issues #8–#9. |
+| 8. Tooling and Migration | 0.8.0 | Phases 5–6, issues #11–#12 and #17; optional tools are issue #15. |
+| 9. Plugin and Modding API | 0.9.0 | Phases 1, 4 and 6: issues #2–#3, #10 and #12. |
+| 10. Planned Advanced Packages | Post-1.0 exploration | Phase 8, issue #14. |
+| Stable core API and schema compatibility | 1.0.0 | Phase 7, issue #13, after the integrated engine and compatibility tests are stable. |
+
+This maps the spec's version proposal onto the implementation sequence. Content validation can progress in parallel with mechanics integration; complete snapshots wait until all runtime systems have registered their state.
 
 ## Issue index
 
