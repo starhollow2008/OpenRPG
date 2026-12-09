@@ -49,20 +49,20 @@ Status meanings: **Complete** means the requirement is supported by a concrete i
 | §§12.4, 37 | Interceptors, hooks, resolvers and middleware | Partial | Interceptors support pre-command allow/deny. Hook, resolver and middleware registries exist, but `OpenRpgCore::execute` does not invoke them; event/outcome interception and trace integration remain incomplete. |
 | §12.5 | State patches | Partial | `PatchOp` includes add/remove/replace/increment/decrement, but the public `StatePatch` constructors and current mutation paths only produce add/remove/replace. There is no patch application/replay API; compatibility with an external patch standard is undecided. |
 | §12.6 | Read-only query API | Partial | Direct registry getters exist. There is no consistent engine-owned query facade for the listed stats, inventory, abilities, quests, dialogue and vendor queries. |
-| §13 | Entity/component model | Partial | Entity registry, tags, metadata and a custom component-schema API exist, but `ComponentRegistry` is empty by default and no built-in schemas are registered. Position and AIBehavior components are absent; several other families live only as standalone domain structs. |
-| §14 | Stats and resources | Partial | `StatBlock` supports base values, flat/percentage modifiers and bounds, with resource primitives. Modifier priorities/configurable stacking, source tracking, tags/scaling groups, categorical stats and derived formula integration remain incomplete. |
-| §15 | Progression | Partial | XP/level and skill-tree/perk primitives exist. Skill-use, class/multiclass, milestone and reputation/story-gated progression models are not comprehensively represented or integrated. |
+| §13 | Entity/component model | Partial | Entity registry, tags, metadata and a custom component-schema API exist, but `ComponentRegistry` is empty by default and none of the 15 built-in component families are registered. Position and AIBehavior components are absent; several other families live only as standalone domain structs. |
+| §14 | Stats and resources | Partial | `StatBlock` supports base values, flat/percentage modifiers and bounds, with resource primitives. Categorical stat values, modifier priorities/configurable stacking, source tracking, tags/scaling groups and derived formula integration remain incomplete. |
+| §15 | Progression | Partial | XP/level and skill-tree/perk primitives exist. Skill-use, milestone, class/multiclass/classless and reputation/story-gated progression models are not comprehensively represented or integrated. |
 | §16 | Inventory | Partial | Templates, instances, stacks, containers, limits, ownership, binding and transfer/consumption primitives exist. Engine command/query integration and save coverage are missing. |
 | §17 | Equipment | Partial | Slots/groups, requirements, modifiers, passives, sets and durability exist. Engine integration and save coverage are missing. |
 | §§18–19 | Abilities, effects and statuses | Partial | Costs, cooldowns, targeting, effect resolution and status duration/stack/tick/immunity/periodic primitives exist. Summon, forced movement, item creation/destruction, quest/world/dialogue effects, availability/interrupt rules, dispel/resistance and engine tick integration remain incomplete. |
 | §20 | Combat | Partial | Standalone deterministic turn-based `CombatSession` exists. Other listed modes are not implemented; hit/miss/crit/block/dodge, AI, reward and positioning resolver contracts need review and integration. |
-| §21 | Quests | Partial | Quest definitions, objective graphs, prerequisites, progress, event matching, failure and outcome selection exist. Timed expiry, reward execution and automatic engine event/transaction integration remain. |
+| §21 | Quests | Partial | Quest definitions, objective graphs, prerequisites, progress, event matching, failure and outcome selection exist. Timed expiry, all listed objective types (including complete-skill-check), item/XP reward execution and automatic engine event/transaction integration remain. |
 | §22 | Dialogue | Partial | Validated graphs, sessions, fact/flag/variable/reputation/quest/history conditions, consequences and history exist. Consequences are returned as data for the host to apply; skill checks, engine integration and complete localization flow remain. |
 | §23 | World state | Partial | Flat flags and scoped global/entity/region/faction values with history, patches and events exist. Timed world events and scheduler integration remain. |
 | §24 | Factions and reputation | Partial | Definitions, membership, reputation and relationship primitives exist. Event-driven updates and integration with dialogue, vendors and combat need wiring. |
 | §25 | Economy and vendors | Partial | Balances, pricing, vendor state, trade and restock primitives exist. Engine transaction, tick scheduling, event and save integration remain. |
 | §26 | Encounters | Partial | Definitions, spawn groups, scaling, conditions and completion state exist. Integration with combat, quests, loot and world state remains. |
-| §27 | Loot | Partial | Weighted tables, conditions, quantity ranges, rarity, seeded generation and simulation exist in the domain module. The CLI simulator is a simpler ID/weight single-drop tool and does not expose the full conditions/quantity/rarity model; engine reward integration remains. |
+| §27 | Loot | Partial | Weighted tables, conditions, quantity ranges, rarity, seeded generation and simulation exist in the domain module. The CLI simulator is a simpler ID/weight single-drop tool and does not expose the full conditions/quantity/rarity model; engine reward integration remains. Full CLI simulation is tracked with Milestone 8 tooling. |
 | §28 | Scripting package | Planned | Bounded formula/condition expression evaluation exists. The optional `openrpg-script` package and designer-authored action runtime do not exist. |
 | §29 | Spatial world package | Planned | `world.rs` stores scoped facts; it is not the planned area graph/spatial query/procedural generation package. |
 | §30 | Networking package | Planned | No networking crate or multiplayer transport exists. The spec defers it until deterministic single-process simulation is proven. |
@@ -139,7 +139,9 @@ Decide the canonical engine-owned state model, command/query API, transaction bo
 Implement module registration callbacks and registry freeze; reject duplicate command registrations; add a consistent read-only query surface; make command execution atomic over the state exposed to handlers (including RNG if commands are allowed to consume it); wire hooks/resolvers/middleware/interceptors into explicit phases; implement patch application/replay; and build deterministic fixed-step scheduling with queued commands and registered tick handlers. Define event listener panic/reentrancy behavior and preserve exactly-once dispatch after commit.
 
 **Dependencies:** Phase 0.
-**Exit criteria:** a module can register a command, read-only query, tick handler, event hook and serializer; boot rejects duplicate/incompatible registrations and freezes registries; a failing command leaves all transaction-owned state unchanged; committed events dispatch exactly once; fixed-step replay produces the same outputs from the same seed and command log.
+Basic CI is started in parallel through issue #19.
+
+**Exit criteria:** a module can register a command, read-only query, tick handler, event hook and serializer; boot rejects duplicate/incompatible registrations and freezes registries; all 15 built-in component families have registered schemas; a failing command leaves all transaction-owned state unchanged; committed events dispatch exactly once; fixed-step replay produces the same outputs from the same seed and command log.
 
 ### Phase 2 — Integrate the MVP mechanics (XL)
 
@@ -171,16 +173,16 @@ Register per-system serializers and versions; include active domain state and RN
 
 ### Phase 6 — Establish reliability and developer workflow (L)
 
-Add basic CI early for formatting, Clippy, workspace checks/tests and release builds; implement the required event-log and rule-trace viewers; add the Milestone 8 balance report basics and deterministic scenario runner; then implement command-log replay and deterministic golden fixtures; add property/fuzz tests for content parsing, expression parsing, identifiers, mod graphs, patch paths and command sequences; harden untrusted save size and structure limits. Expand CLI diagnostics and integration documentation. Correct package metadata to point to the actual repository. Keep graphical editors, encounter simulation, mod conflict inspection and hot reload in the optional tooling issue.
+Basic CI for formatting, Clippy, workspace checks/tests and release builds is tracked separately in issue #19 and starts during Phase 1. Phase 6 first implements the required event-log and rule-trace viewers (#17), then command-log replay, deterministic golden fixtures, property/fuzz tests and untrusted input hardening (#12), followed by Milestone 8 balance reports, deterministic scenario testing and the full-featured loot simulator CLI (#18). Expand CLI diagnostics and integration documentation. Correct package metadata through independent issue #16. Keep graphical editors, encounter simulation, mod conflict inspection and hot reload in the optional tooling issue (#15).
 
-**Dependencies:** Basic CI can start in Phase 1; replay and fuzz coverage build on Phases 1–5.
+**Dependencies:** CI issue #19 starts in Phase 1; viewer work depends on the command/query and tick contracts; replay and fuzz coverage build on Phases 1–5 and the event/trace contracts from #17; #18 follows #12 and #17.
 **Exit criteria:** required checks run automatically on pull requests; event and rule trace viewers expose committed engine outcomes; scenario and balance reports are deterministic; replay fixtures are stable; fuzz/property coverage exercises untrusted parsers and state transitions; representative command/tick and loot benchmarks establish performance baselines; docs demonstrate a complete frontend integration flow.
 
 ### Phase 7 — Extract opt-in packages and stabilize 1.0 contracts (L–XL)
 
 After engine APIs settle, extract systems into the spec's optional package boundaries with declared dependencies and independent compatibility tests. Define API/content/save/plugin/CLI version policy, release notes and migration guidance. Decide the first official binding based on a real integration use case. If Phase 0 decides that separate opt-in crates are required for the MVP, move the package skeleton and core/domain boundary work earlier, immediately after the registrar and state contracts are stable.
 
-**Dependencies:** Phases 1–6.
+**Dependencies:** Phases 1–6, including the required diagnostic and Milestone 8 tooling issues #17–#18 and CI issue #19. Optional graphical tooling #15 is not a 1.0 gate.
 **Exit criteria:** a consumer can depend on core plus a selected subset of domain packages; unused systems are not mandatory; compatibility and migration promises are documented and tested.
 
 ### Phase 8 — Optional advanced packages (XL, staged by product demand)
@@ -196,7 +198,7 @@ After engine APIs settle, extract systems into the spec's optional package bound
 
 | Spec milestone | Spec version | Roadmap work |
 | --- | --- | --- |
-| 1. Core Skeleton | 0.2.0 | Phases 0–1: module lifecycle, entity/component schemas, commands/events/interceptors, tick, RNG and validation foundation. |
+| 1. Core Skeleton | 0.2.0 | Phases 0–1: module lifecycle, entity/component schemas, commands/events/interceptors, tick, RNG and validation foundation; CI guardrails start with issue #19. |
 | 2. Content and State | 0.3.0 | Phase 4 and the baseline of Phase 5: content roots/formats/IDs/validation, snapshots, patches and save/load. Complete domain snapshot coverage finishes in Phase 5. |
 | 3. Stats, Inventory and Equipment | 0.4.0 | Phase 2, issue #5. |
 | 4. Abilities, Effects and Statuses | 0.5.0 | Phase 2, issue #6. |
@@ -227,19 +229,21 @@ Issues are created in `starhollow2008/OpenRPG`. The issue bodies include specifi
 | Integrate economy, encounters and loot | P2 | 3 | [#9](https://github.com/starhollow2008/OpenRPG/issues/9) |
 | Content boot pipeline, strict validation and mod resolution | P1 | 4 | [#10](https://github.com/starhollow2008/OpenRPG/issues/10) |
 | Engine-wide saves, validation and migrations | P1 | 5 | [#11](https://github.com/starhollow2008/OpenRPG/issues/11) |
-| CI, deterministic replay, fuzz/property tests and security limits | P1 | 6 | [#12](https://github.com/starhollow2008/OpenRPG/issues/12) |
+| Deterministic replay, fuzz/property tests, input hardening and benchmarks | P1 | 6 | [#12](https://github.com/starhollow2008/OpenRPG/issues/12) |
 | Extract optional crates and establish compatibility/version policy | P2 | 7 | [#13](https://github.com/starhollow2008/OpenRPG/issues/13) |
 | Scope optional scripting, spatial world, networking and bindings | P2 | 8 | [#14](https://github.com/starhollow2008/OpenRPG/issues/14) |
 | Required event log and rule trace viewers | P1 | 6 | [#17](https://github.com/starhollow2008/OpenRPG/issues/17) |
 | Balance report basics and deterministic scenario runner | P2 | 6 | [#18](https://github.com/starhollow2008/OpenRPG/issues/18) |
 | Optional graphical editors and simulation tools | P3 | 6 | [#15](https://github.com/starhollow2008/OpenRPG/issues/15) |
-| Correct Cargo repository metadata | P3 | 6 | [#16](https://github.com/starhollow2008/OpenRPG/issues/16) |
+| Correct Cargo repository metadata | P3 | Independent | [#16](https://github.com/starhollow2008/OpenRPG/issues/16) |
+| CI for documented Rust workspace checks | P1 | 1 | [#19](https://github.com/starhollow2008/OpenRPG/issues/19) |
 
 ## Dependency graph
 
 ```mermaid
 flowchart TD
   A[Phase 0: contracts] --> B[Phase 1: engine lifecycle]
+  B --> G[Phase 6: reliability and tooling]
   B --> C[Phase 2: integrated mechanics]
   B --> D[Phase 3: remaining domain systems]
   C --> D
@@ -247,7 +251,7 @@ flowchart TD
   C --> F[Phase 5: engine-wide saves]
   D --> F
   E --> F
-  F --> G[Phase 6: reliability and tooling]
+  F --> G
   G --> H[Phase 7: package extraction and stable API]
   H --> I[Phase 8: optional script, world, net and bindings]
 ```
