@@ -174,7 +174,7 @@ Register per-system serializers and versions; include active domain state and RN
 Add basic CI early for formatting, Clippy, workspace checks/tests and release builds; implement the required event-log and rule-trace viewers; add the Milestone 8 balance report basics and deterministic scenario runner; then implement command-log replay and deterministic golden fixtures; add property/fuzz tests for content parsing, expression parsing, identifiers, mod graphs, patch paths and command sequences; harden untrusted save size and structure limits. Expand CLI diagnostics and integration documentation. Correct package metadata to point to the actual repository. Keep graphical editors, encounter simulation, mod conflict inspection and hot reload in the optional tooling issue.
 
 **Dependencies:** Basic CI can start in Phase 1; replay and fuzz coverage build on Phases 1–5.
-**Exit criteria:** required checks run automatically on pull requests; event and rule trace viewers expose committed engine outcomes; scenario and balance reports are deterministic; replay fixtures are stable; fuzz/property coverage exercises untrusted parsers and state transitions; docs demonstrate a complete frontend integration flow.
+**Exit criteria:** required checks run automatically on pull requests; event and rule trace viewers expose committed engine outcomes; scenario and balance reports are deterministic; replay fixtures are stable; fuzz/property coverage exercises untrusted parsers and state transitions; representative command/tick and loot benchmarks establish performance baselines; docs demonstrate a complete frontend integration flow.
 
 ### Phase 7 — Extract opt-in packages and stabilize 1.0 contracts (L–XL)
 
@@ -277,6 +277,7 @@ The roadmap should be considered complete only when the following evidence exist
 | Mod SemVer parser supports only a subset | Medium | Adopt the standard `semver` crate or publish a deliberately narrow syntax contract. |
 | Untrusted content and saves have no comprehensive size/depth limits | High | Add limits at file/parse/restore boundaries and fuzz them. |
 | Invalid all-zero RNG state silently reseeds | Medium | Reject invalid serialized RNG state and preserve the original error during restore. |
+| No benchmark harness for hot paths | Medium | Establish representative command/tick and weighted-loot baselines before making performance changes. |
 | Rust/Cargo checks unavailable in worker shell | Medium | Run the documented verification commands in the repository's configured development environment before implementation PRs are accepted. |
 | Official bindings and advanced packages have no priority decision | Low for MVP | Defer until a concrete consumer and stable core contract exist. |
 
