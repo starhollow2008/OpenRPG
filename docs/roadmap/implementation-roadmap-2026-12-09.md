@@ -188,7 +188,8 @@ The following GitHub issues are to be created after the roadmap and technical se
 | Integrate stats, inventory and equipment | P1 | 2 | Pending |
 | Integrate abilities, effects, statuses and combat | P1 | 2 | Pending |
 | Integrate progression, quests and world flags | P1 | 2 | Pending |
-| Integrate dialogue, factions, economy, encounters and loot | P2 | 3 | Pending |
+| Integrate dialogue and faction reputation | P2 | 3 | Pending |
+| Integrate economy, encounters and loot | P2 | 3 | Pending |
 | Content boot pipeline, strict validation and mod resolution | P1 | 4 | Pending |
 | Engine-wide saves, validation and migrations | P1 | 5 | Pending |
 | CI, deterministic replay, fuzz/property tests and security limits | P1 | 6 | Pending |
@@ -238,10 +239,11 @@ The roadmap should be considered complete only when the following evidence exist
 | Patch protocol differs from JSON Patch | Medium | Decide custom protocol versus adapter and document replay semantics. |
 | Mod SemVer parser supports only a subset | Medium | Adopt the standard `semver` crate or publish a deliberately narrow syntax contract. |
 | Untrusted content and saves have no comprehensive size/depth limits | High | Add limits at file/parse/restore boundaries and fuzz them. |
+| Invalid all-zero RNG state silently reseeds | Medium | Reject invalid serialized RNG state and preserve the original error during restore. |
 | Rust/Cargo checks unavailable in worker shell | Medium | Run the documented verification commands in the repository's configured development environment before implementation PRs are accepted. |
 | Official bindings and advanced packages have no priority decision | Low for MVP | Defer until a concrete consumer and stable core contract exist. |
 
-Open questions from spec §52 that should be resolved in Phase 0 or Phase 5: first official binding; whether all three content formats are guaranteed in the first release; snapshot-only versus snapshot plus event-log persistence; static versus dynamic trusted plugins; ATB tie/sub-tick ordering; minimum stable content schema; and the guarantees of future world/network packages.
+Open questions from spec §52 that should be resolved in Phase 0 or Phase 7: first official binding; whether all three content formats are guaranteed in the first release; snapshot-only versus snapshot plus event-log persistence; static versus dynamic trusted plugins; ATB tie/sub-tick ordering; minimum stable content schema; and the guarantees of future world/network packages.
 
 ## Sources
 
