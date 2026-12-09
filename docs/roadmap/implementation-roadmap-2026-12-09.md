@@ -95,6 +95,16 @@ Status meanings: **Complete** means the requirement is supported by a concrete i
 6. **Package boundaries are premature to extract.** The spec requires opt-in packages, but splitting the current modules before engine ownership and public contracts settle would duplicate cross-crate churn. Define the registrar/state contracts first, then extract packages with explicit dependency and feature tests.
 7. **Content/mod validation is uneven.** Basic parsing and validation are present, but there is no complete boot-time pipeline that resolves multiple packs, applies explicit overrides, validates domain schemas and checks localization before publishing content.
 
+## Parallel research and independent review
+
+- **Specification traceability:** the spec audit decomposed all 53 sections and confirmed that the major runtime requirements are present only as standalone APIs or partial integration. It verified that hook/resolver/middleware registries are not called by engine execution, increment/decrement exist in the `PatchOp` enum but are not emitted by current mutation paths, and the `core:` namespace is not reserved.
+- **Architecture assessment:** the architecture audit independently confirmed the single-crate workspace, descriptor-only module boot, drain-only tick, narrow command transaction and snapshots that omit domain state. It recommended stabilizing one engine-owned state and transaction API before package extraction.
+- **Technical research:** fixed-step scheduling with bounded catch-up is recommended; Bevy's fixed clock is a useful reference. Keep the existing bounded expression language for formulas and evaluate Rhai only for a later sandboxed script package. Use the standard `semver` crate unless a deliberately narrower mod version syntax is documented. Decide whether to retain custom patches or provide an RFC 6902 adapter; the protocols are not equivalent. Replay full command logs and compare snapshots, events and patches.
+- **Reliability/security assessment:** the existing 109 tests (37 integration tests) cover many isolated mechanics. Missing guardrails include CI, replay/property/fuzz testing and multiplayer determinism tests. Additional defects to address include unbounded CLI file reads, snapshot/envelope validation bypasses, invalid RNG state silently reseeding, saturating event/subscription IDs and duplicate loot IDs being merged by simulation.
+- **Sequencing assessment:** settle runtime contracts first; implement module registration, transactions, queries and tick scheduling; integrate MVP systems in reviewable slices; complete content loading in parallel once contracts are set; finish save/migration coverage after systems are integrated; then harden CI/replay and extract opt-in packages.
+- **Independent feasibility review:** confirmed the phase order and recommended explicit query purity, duplicate-registration errors, exactly-once event dispatch, listener failure/reentrancy rules, fixed-step partition equivalence and atomic RNG-aware restore. These points are reflected in the contracts and acceptance criteria above.
+- **Independent coverage review:** identified omissions in the initial draft. The matrix now covers §53, separates §§49–51, qualifies §7 as partial, and corrects the source inventory to 36 Rust files. Further fine-grained corrections are being reconciled before the roadmap is published.
+
 ## Technical recommendations
 
 | Topic | Recommendation | References / rationale |
@@ -180,26 +190,26 @@ After engine APIs settle, extract systems into the spec's optional package bound
 
 ## Issue index
 
-The following GitHub issues are to be created after the roadmap and technical sequence receive independent review. Issue numbers and URLs will be filled in after creation and verification.
+Issues are created in `starhollow2008/OpenRPG`. The issue bodies include specification references, evidence, scope, acceptance criteria, phase/estimate and dependency links. Existing labels are reused; no milestones or custom labels were needed.
 
 | Work package | Priority | Phase | Issue |
 | --- | --- | --- | --- |
-| Engine contracts and architecture decisions | P0 | 0 | Pending |
-| Module lifecycle, registrar and registry freeze | P0 | 1 | Pending |
-| Atomic command execution, query API and extension wiring | P0 | 1 | Pending |
-| Deterministic tick scheduler and queued work | P0 | 1 | Pending |
-| Integrate stats, inventory and equipment | P1 | 2 | Pending |
-| Integrate abilities, effects, statuses and combat | P1 | 2 | Pending |
-| Integrate progression, quests and world flags | P1 | 2 | Pending |
-| Integrate dialogue and faction reputation | P2 | 3 | Pending |
-| Integrate economy, encounters and loot | P2 | 3 | Pending |
-| Content boot pipeline, strict validation and mod resolution | P1 | 4 | Pending |
-| Engine-wide saves, validation and migrations | P1 | 5 | Pending |
-| CI, deterministic replay, fuzz/property tests and security limits | P1 | 6 | Pending |
-| Extract optional crates and establish compatibility/version policy | P2 | 7 | Pending |
-| Scope optional scripting, spatial world, networking and bindings | P2 | 8 | Pending |
-| Optional graphical trace/event/balance tooling | P3 | 6 | Pending |
-| Correct Cargo repository metadata | P3 | 6 | Pending |
+| Engine contracts and architecture decisions | P0 | 0 | [#1](https://github.com/starhollow2008/OpenRPG/issues/1) |
+| Module lifecycle, registrar and registry freeze | P0 | 1 | [#2](https://github.com/starhollow2008/OpenRPG/issues/2) |
+| Atomic command execution, query API and extension wiring | P0 | 1 | [#3](https://github.com/starhollow2008/OpenRPG/issues/3) |
+| Deterministic tick scheduler and queued work | P0 | 1 | [#4](https://github.com/starhollow2008/OpenRPG/issues/4) |
+| Integrate stats, inventory and equipment | P1 | 2 | [#5](https://github.com/starhollow2008/OpenRPG/issues/5) |
+| Integrate abilities, effects, statuses and combat | P1 | 2 | [#6](https://github.com/starhollow2008/OpenRPG/issues/6) |
+| Integrate progression, quests and world flags | P1 | 2 | [#7](https://github.com/starhollow2008/OpenRPG/issues/7) |
+| Integrate dialogue and faction reputation | P2 | 3 | [#8](https://github.com/starhollow2008/OpenRPG/issues/8) |
+| Integrate economy, encounters and loot | P2 | 3 | [#9](https://github.com/starhollow2008/OpenRPG/issues/9) |
+| Content boot pipeline, strict validation and mod resolution | P1 | 4 | [#10](https://github.com/starhollow2008/OpenRPG/issues/10) |
+| Engine-wide saves, validation and migrations | P1 | 5 | [#11](https://github.com/starhollow2008/OpenRPG/issues/11) |
+| CI, deterministic replay, fuzz/property tests and security limits | P1 | 6 | [#12](https://github.com/starhollow2008/OpenRPG/issues/12) |
+| Extract optional crates and establish compatibility/version policy | P2 | 7 | [#13](https://github.com/starhollow2008/OpenRPG/issues/13) |
+| Scope optional scripting, spatial world, networking and bindings | P2 | 8 | [#14](https://github.com/starhollow2008/OpenRPG/issues/14) |
+| Optional graphical trace/event/balance tooling | P3 | 6 | [#15](https://github.com/starhollow2008/OpenRPG/issues/15) |
+| Correct Cargo repository metadata | P3 | 6 | [#16](https://github.com/starhollow2008/OpenRPG/issues/16) |
 
 ## Dependency graph
 
