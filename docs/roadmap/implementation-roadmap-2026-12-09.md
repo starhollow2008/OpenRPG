@@ -25,7 +25,7 @@ The recommended sequence is to define the engine contracts, integrate the existi
 | Tests | Six integration-test files and 109 `#[test]` attributes across source and tests |
 | Tooling | CLI for content/config validation, save inspection, loot/combat simulation, rule traces, quest/dialogue checks, migration manifest checks and mod checks |
 | CI/release | No `.github` directory or checked-in CI/release workflow |
-| GitHub | `starhollow2008/OpenRPG`; no existing issues or pull requests found; standard GitHub labels only |
+| GitHub | `starhollow2008/OpenRPG`; at assessment start there were no existing issues or pull requests. This workflow created issues #1–#19; no pull request was created. Existing standard labels were reused. |
 | Package metadata | Workspace `repository` currently points to `https://github.com/vyroxat/OpenRPG`, while the configured Git remote is `starhollow2008/OpenRPG` |
 
 The repository recommends Cargo checks, tests, release build, formatting and Clippy in `README.md` and `docs/tooling.md`. This assessment did not run those commands. The research worker environment did not have `cargo` available on `PATH`; no build or test result is claimed here.
