@@ -79,7 +79,7 @@ Status meanings: **Complete** means the requirement is supported by a concrete i
 | §46 | Security | Partial | Formula evaluation is bounded and no arbitrary script execution exists. External file input limits, full save validation, mod override validation and a clear trust boundary need strengthening. |
 | §47 | Versioning | Partial | Crate version is `0.1.0` and save schema version/migration helpers exist, but there is no documented engine/module/content/save/plugin compatibility policy or integrated migration/release process. |
 | §48 | MVP | Partial | Most named systems have standalone primitives, but the required integrated deterministic engine, complete saves, CLI validation path and basic integration experience are not yet delivered. |
-| §49 | Milestones | Partial | The specification defines milestone gates, but no repository milestones or release gates map implementation work to them yet. The phases in this document provide an initial dependency-aware sequence. |
+| §49 | Milestones | Partial | The specification defines milestone gates, but the current issue tracker does not map implementation work to those gates. The phases in this document provide an initial dependency-aware sequence. |
 | §50 | Version roadmap | Partial | This document adds an implementation roadmap; the spec's proposed version-by-version 0.1–1.0 roadmap still needs to be reconciled with the actual crate version `0.1.0` and milestone gates. |
 | §51 | Success criteria | Partial | The full criteria are not met: there is no demonstrated end-to-end flow through one command/query/event/patch/save contract, no complete replayable command log, and no verified mod-without-fork workflow or multiple combat styles. |
 | §52 | Open design questions | Clarify | Binding priority, file-format guarantees, script timing, event-log persistence, dynamic plugin policy, ATB ordering, stable content schema and future world/network guarantees need explicit decisions. |
@@ -190,7 +190,7 @@ After engine APIs settle, extract systems into the spec's optional package bound
 
 ## Issue index
 
-Issues are created in `starhollow2008/OpenRPG`. The issue bodies include specification references, evidence, scope, acceptance criteria, phase/estimate and dependency links. Existing labels are reused; no milestones or custom labels were needed.
+Issues are created in `starhollow2008/OpenRPG`. The issue bodies include specification references, evidence, scope, acceptance criteria, phase/estimate and dependency links. Existing labels are reused; no new labels or milestones were created.
 
 | Work package | Priority | Phase | Issue |
 | --- | --- | --- | --- |
