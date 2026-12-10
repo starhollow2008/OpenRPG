@@ -1,10 +1,31 @@
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::entity::EntityId;
+
+/// Priority hints for frontend announcements.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnnouncementPriority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+/// Presentation-neutral accessibility hints for frontend consumers.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AccessibilityMetadata {
+    pub announcement_key: Option<String>,
+    pub detail_key: Option<String>,
+    pub priority: AnnouncementPriority,
+    pub interrupt: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OpenRpgEvent {
@@ -15,6 +36,8 @@ pub struct OpenRpgEvent {
     source: Option<EntityId>,
     #[serde(default)]
     target: Option<EntityId>,
+    #[serde(default)]
+    accessibility: Option<AccessibilityMetadata>,
     payload: Value,
 }
 
@@ -31,6 +54,7 @@ impl OpenRpgEvent {
             tick,
             source: None,
             target: None,
+            accessibility: None,
             payload,
         }
     }
@@ -42,6 +66,11 @@ impl OpenRpgEvent {
 
     pub fn with_target(mut self, target: EntityId) -> Self {
         self.target = Some(target);
+        self
+    }
+
+    pub fn with_accessibility(mut self, metadata: AccessibilityMetadata) -> Self {
+        self.accessibility = Some(metadata);
         self
     }
 
@@ -67,6 +96,9 @@ impl OpenRpgEvent {
     pub fn payload(&self) -> &Value {
         &self.payload
     }
+    pub fn accessibility(&self) -> Option<&AccessibilityMetadata> {
+        self.accessibility.as_ref()
+    }
 }
 
 pub type Event = OpenRpgEvent;
@@ -77,6 +109,8 @@ pub struct InputRequest {
     id: String,
     kind: String,
     actor_id: Option<EntityId>,
+    #[serde(default)]
+    accessibility: Option<AccessibilityMetadata>,
     payload: Value,
 }
 
@@ -87,6 +121,7 @@ type EventListener = Arc<dyn Fn(&OpenRpgEvent) + Send + Sync>;
 pub struct EventBus {
     next_id: u64,
     listeners: BTreeMap<String, Vec<(u64, EventListener)>>,
+    listener_failures: AtomicU64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -101,14 +136,19 @@ impl EventBus {
         &mut self,
         event_type: impl Into<String>,
         listener: impl Fn(&OpenRpgEvent) + Send + Sync + 'static,
-    ) -> EventSubscriptionId {
+    ) -> Result<EventSubscriptionId, crate::engine::EngineError> {
         let id = EventSubscriptionId(self.next_id);
-        self.next_id = self.next_id.saturating_add(1);
+        self.next_id = self.next_id.checked_add(1).ok_or_else(|| {
+            crate::engine::EngineError::validation(
+                "EVENT_LISTENER_COUNTER_EXHAUSTED",
+                "event listener subscription counter is exhausted",
+            )
+        })?;
         self.listeners
             .entry(event_type.into())
             .or_default()
             .push((id.0, Arc::new(listener)));
-        id
+        Ok(id)
     }
 
     pub fn unsubscribe(&mut self, subscription: EventSubscriptionId) -> bool {
@@ -125,10 +165,19 @@ impl EventBus {
         let Some(listeners) = self.listeners.get(event.event_type()) else {
             return 0;
         };
+        let mut delivered = 0;
         for (_, listener) in listeners {
-            listener(event);
+            if catch_unwind(AssertUnwindSafe(|| listener(event))).is_ok() {
+                delivered += 1;
+            } else {
+                self.listener_failures.fetch_add(1, Ordering::Relaxed);
+            }
         }
-        listeners.len()
+        delivered
+    }
+
+    pub fn listener_failure_count(&self) -> u64 {
+        self.listener_failures.load(Ordering::Relaxed)
     }
 
     pub fn listener_count(&self, event_type: &str) -> usize {
@@ -147,6 +196,7 @@ impl InputRequest {
             id: id.into(),
             kind: kind.into(),
             actor_id,
+            accessibility: None,
             payload,
         }
     }
@@ -162,5 +212,12 @@ impl InputRequest {
     }
     pub fn payload(&self) -> &Value {
         &self.payload
+    }
+    pub fn with_accessibility(mut self, metadata: AccessibilityMetadata) -> Self {
+        self.accessibility = Some(metadata);
+        self
+    }
+    pub fn accessibility(&self) -> Option<&AccessibilityMetadata> {
+        self.accessibility.as_ref()
     }
 }

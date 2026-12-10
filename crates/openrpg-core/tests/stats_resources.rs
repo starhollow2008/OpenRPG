@@ -1,4 +1,4 @@
-use openrpg_core::{ComponentSchema, EngineConfig, EntityId, OpenRpgCore, ResourcePool, StatBlock};
+use openrpg_core::{EngineConfig, EntityId, OpenRpgCore, ResourcePool, StatBlock};
 
 #[test]
 fn stat_block_resolves_flat_and_percent_modifiers_with_bounds() {
@@ -36,13 +36,6 @@ fn resource_pool_spends_restores_and_clamps_values() {
 #[test]
 fn stat_and_resource_components_attach_to_entities() {
     let mut engine = OpenRpgCore::new(EngineConfig::default());
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:stats"));
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:resources"));
-
     let mut stats = StatBlock::new();
     stats.define_stat("core:strength", 10.0);
     stats.add_flat_modifier("core:strength", "mygame:ring", 2.0);

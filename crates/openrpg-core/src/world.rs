@@ -22,6 +22,7 @@ pub enum WorldValue {
     Number(f64),
     String(String),
     Enum(String),
+    Json(serde_json::Value),
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]

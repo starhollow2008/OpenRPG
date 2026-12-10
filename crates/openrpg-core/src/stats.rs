@@ -68,6 +68,107 @@ impl StatBlock {
         self.stats.insert(id.into(), StatValue::new(base));
     }
 
+    pub fn define_stat_checked(
+        &mut self,
+        id: impl Into<String>,
+        base: f64,
+    ) -> Result<(), EngineError> {
+        let id = id.into();
+        if id.trim().is_empty() || !base.is_finite() {
+            return Err(EngineError::validation(
+                "STAT_VALUE_INVALID",
+                "stat IDs must be non-empty and base values must be finite",
+            ));
+        }
+        self.define_stat(id, base);
+        Ok(())
+    }
+
+    pub fn set_base(&mut self, id: &str, base: f64) -> Result<(), EngineError> {
+        if !base.is_finite() {
+            return Err(EngineError::validation(
+                "STAT_VALUE_INVALID",
+                "stat base value must be finite",
+            ));
+        }
+        let stat = self.stats.get_mut(id).ok_or_else(|| {
+            EngineError::validation("STAT_UNKNOWN", format!("stat {id} is not defined"))
+        })?;
+        stat.base = base;
+        Ok(())
+    }
+
+    pub fn set_bounds_checked(
+        &mut self,
+        id: &str,
+        floor: Option<f64>,
+        cap: Option<f64>,
+    ) -> Result<(), EngineError> {
+        if floor.is_some_and(|value| !value.is_finite())
+            || cap.is_some_and(|value| !value.is_finite())
+            || matches!((floor, cap), (Some(floor), Some(cap)) if floor > cap)
+        {
+            return Err(EngineError::validation(
+                "STAT_BOUNDS_INVALID",
+                "stat bounds must be finite and floor cannot exceed cap",
+            ));
+        }
+        if !self.stats.contains_key(id) {
+            return Err(EngineError::validation(
+                "STAT_UNKNOWN",
+                format!("stat {id} is not defined"),
+            ));
+        }
+        self.set_bounds(id, floor, cap);
+        Ok(())
+    }
+
+    pub fn add_flat_modifier_checked(
+        &mut self,
+        id: &str,
+        source: impl Into<String>,
+        value: f64,
+    ) -> Result<(), EngineError> {
+        let source = source.into();
+        if source.trim().is_empty() || !value.is_finite() {
+            return Err(EngineError::validation(
+                "STAT_MODIFIER_INVALID",
+                "modifier source must be non-empty and value must be finite",
+            ));
+        }
+        if !self.stats.contains_key(id) {
+            return Err(EngineError::validation(
+                "STAT_UNKNOWN",
+                format!("stat {id} is not defined"),
+            ));
+        }
+        self.add_flat_modifier(id, source, value);
+        Ok(())
+    }
+
+    pub fn add_percent_modifier_checked(
+        &mut self,
+        id: &str,
+        source: impl Into<String>,
+        value: f64,
+    ) -> Result<(), EngineError> {
+        let source = source.into();
+        if source.trim().is_empty() || !value.is_finite() {
+            return Err(EngineError::validation(
+                "STAT_MODIFIER_INVALID",
+                "modifier source must be non-empty and value must be finite",
+            ));
+        }
+        if !self.stats.contains_key(id) {
+            return Err(EngineError::validation(
+                "STAT_UNKNOWN",
+                format!("stat {id} is not defined"),
+            ));
+        }
+        self.add_percent_modifier(id, source, value);
+        Ok(())
+    }
+
     pub fn set_bounds(&mut self, id: &str, floor: Option<f64>, cap: Option<f64>) {
         if let Some(stat) = self.stats.get_mut(id) {
             stat.floor = floor;
@@ -84,6 +185,14 @@ impl StatBlock {
     pub fn add_percent_modifier(&mut self, id: &str, source: impl Into<String>, value: f64) {
         if let Some(stat) = self.stats.get_mut(id) {
             stat.modifiers.push(StatModifier::percent(source, value));
+        }
+    }
+
+    /// Remove every modifier contributed by `source` across all stats.
+    /// This lets derived systems rebuild their contributions after state changes.
+    pub fn remove_modifiers_by_source(&mut self, source: &str) {
+        for stat in self.stats.values_mut() {
+            stat.modifiers.retain(|modifier| modifier.source != source);
         }
     }
 
@@ -115,6 +224,26 @@ impl StatBlock {
         }
         Some(value)
     }
+
+    pub fn validate(&self) -> Result<(), EngineError> {
+        for (id, stat) in &self.stats {
+            if id.trim().is_empty()
+                || !stat.base.is_finite()
+                || stat.floor.is_some_and(|value| !value.is_finite())
+                || stat.cap.is_some_and(|value| !value.is_finite())
+                || matches!((stat.floor, stat.cap), (Some(floor), Some(cap)) if floor > cap)
+                || stat.modifiers.iter().any(|modifier| {
+                    modifier.source.trim().is_empty() || !modifier.value.is_finite()
+                })
+            {
+                return Err(EngineError::validation(
+                    "STAT_BLOCK_INVALID",
+                    format!("stat block entry {id} contains invalid values"),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -145,6 +274,29 @@ impl ResourcePool {
     pub fn define(&mut self, id: impl Into<String>, max: f64, current: f64) {
         self.resources
             .insert(id.into(), ResourceValue::new(max, current));
+    }
+
+    pub fn define_checked(
+        &mut self,
+        id: impl Into<String>,
+        max: f64,
+        current: f64,
+    ) -> Result<(), EngineError> {
+        let id = id.into();
+        if id.trim().is_empty()
+            || !max.is_finite()
+            || max < 0.0
+            || !current.is_finite()
+            || current < 0.0
+            || current > max
+        {
+            return Err(EngineError::validation(
+                "RESOURCE_VALUE_INVALID",
+                "resource ID must be non-empty and current/max values must be finite and within bounds",
+            ));
+        }
+        self.define(id, max, current);
+        Ok(())
     }
 
     pub fn current(&self, id: &str) -> Option<f64> {
@@ -189,5 +341,23 @@ impl ResourcePool {
         self.resources.get_mut(id).ok_or_else(|| {
             EngineError::validation("RESOURCE_UNKNOWN", format!("resource {id} is not defined"))
         })
+    }
+
+    pub fn validate(&self) -> Result<(), EngineError> {
+        for (id, resource) in &self.resources {
+            if id.trim().is_empty()
+                || !resource.max.is_finite()
+                || resource.max < 0.0
+                || !resource.current.is_finite()
+                || resource.current < 0.0
+                || resource.current > resource.max
+            {
+                return Err(EngineError::validation(
+                    "RESOURCE_POOL_INVALID",
+                    format!("resource {id} contains invalid values"),
+                ));
+            }
+        }
+        Ok(())
     }
 }

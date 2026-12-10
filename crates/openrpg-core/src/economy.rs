@@ -98,6 +98,40 @@ pub struct PriceModifier {
     basis_points: i32,
 }
 
+/// Input passed to a game-specific price resolver. Reputation values are
+/// keyed by faction ID and are captured by the caller for the active buyer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PriceQuoteContext {
+    pub vendor_id: String,
+    pub item_id: String,
+    pub currency_id: String,
+    pub base_price: u64,
+    pub modifiers: Vec<PriceModifier>,
+    pub faction_reputations: BTreeMap<String, i64>,
+}
+
+/// Extension point for deterministic barter and game-specific pricing rules.
+pub trait PriceResolver {
+    fn resolve(&self, context: &PriceQuoteContext) -> Result<u64, EngineError>;
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DefaultPriceResolver;
+
+impl PriceResolver for DefaultPriceResolver {
+    fn resolve(&self, context: &PriceQuoteContext) -> Result<u64, EngineError> {
+        calculate_price(context.base_price, &context.modifiers)
+    }
+}
+
+/// Resolves a quote through the supplied game-specific pricing policy.
+pub fn resolve_price(
+    resolver: &impl PriceResolver,
+    context: &PriceQuoteContext,
+) -> Result<u64, EngineError> {
+    resolver.resolve(context)
+}
+
 impl PriceModifier {
     pub fn new(source: impl Into<String>, basis_points: i32) -> Self {
         Self {
@@ -313,6 +347,28 @@ impl VendorState {
         quantity: u32,
         modifiers: &[PriceModifier],
     ) -> Result<u64, EngineError> {
+        self.buy_with_resolver(
+            definition,
+            buyer,
+            item_id,
+            quantity,
+            modifiers,
+            &BTreeMap::new(),
+            &DefaultPriceResolver,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // Keeps every price input explicit at the settlement boundary.
+    pub fn buy_with_resolver(
+        &mut self,
+        definition: &VendorDefinition,
+        buyer: &mut Balances,
+        item_id: &str,
+        quantity: u32,
+        modifiers: &[PriceModifier],
+        faction_reputations: &BTreeMap<String, i64>,
+        resolver: &impl PriceResolver,
+    ) -> Result<u64, EngineError> {
         if quantity == 0 {
             return Err(invalid(
                 "ECONOMY_QUANTITY_INVALID",
@@ -332,7 +388,17 @@ impl VendorState {
                 format!("vendor does not sell {item_id}"),
             )
         })?;
-        let unit_price = calculate_price(base, modifiers)?;
+        let unit_price = resolve_price(
+            resolver,
+            &PriceQuoteContext {
+                vendor_id: definition.id.clone(),
+                item_id: item_id.to_string(),
+                currency_id: definition.currency_id.clone(),
+                base_price: base,
+                modifiers: modifiers.to_vec(),
+                faction_reputations: faction_reputations.clone(),
+            },
+        )?;
         let total = unit_price
             .checked_mul(u64::from(quantity))
             .ok_or_else(|| invalid("ECONOMY_PRICE_OVERFLOW", "trade total overflow"))?;
@@ -366,6 +432,28 @@ impl VendorState {
         quantity: u32,
         modifiers: &[PriceModifier],
     ) -> Result<u64, EngineError> {
+        self.sell_with_resolver(
+            definition,
+            seller,
+            item_id,
+            quantity,
+            modifiers,
+            &BTreeMap::new(),
+            &DefaultPriceResolver,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // Keeps every price input explicit at the settlement boundary.
+    pub fn sell_with_resolver(
+        &mut self,
+        definition: &VendorDefinition,
+        seller: &mut Balances,
+        item_id: &str,
+        quantity: u32,
+        modifiers: &[PriceModifier],
+        faction_reputations: &BTreeMap<String, i64>,
+        resolver: &impl PriceResolver,
+    ) -> Result<u64, EngineError> {
         if quantity == 0 {
             return Err(invalid(
                 "ECONOMY_QUANTITY_INVALID",
@@ -378,7 +466,17 @@ impl VendorState {
                 format!("vendor does not buy {item_id}"),
             )
         })?;
-        let unit_price = calculate_price(base, modifiers)?;
+        let unit_price = resolve_price(
+            resolver,
+            &PriceQuoteContext {
+                vendor_id: definition.id.clone(),
+                item_id: item_id.to_string(),
+                currency_id: definition.currency_id.clone(),
+                base_price: base,
+                modifiers: modifiers.to_vec(),
+                faction_reputations: faction_reputations.clone(),
+            },
+        )?;
         let total = unit_price
             .checked_mul(u64::from(quantity))
             .ok_or_else(|| invalid("ECONOMY_PRICE_OVERFLOW", "trade total overflow"))?;
@@ -416,6 +514,37 @@ mod tests {
             90
         );
         assert!(balances.debit("game:gold", 751).is_err());
+    }
+
+    #[test]
+    fn price_resolver_receives_faction_reputation_context() {
+        struct GuildDiscount;
+        impl PriceResolver for GuildDiscount {
+            fn resolve(&self, context: &PriceQuoteContext) -> Result<u64, EngineError> {
+                let mut modifiers = context.modifiers.clone();
+                if context
+                    .faction_reputations
+                    .get("game:guild")
+                    .copied()
+                    .unwrap_or(0)
+                    >= 50
+                {
+                    modifiers.push(PriceModifier::new("game:guild_reputation", -1_000));
+                }
+                calculate_price(context.base_price, &modifiers)
+            }
+        }
+
+        let context = PriceQuoteContext {
+            vendor_id: "game:merchant".into(),
+            item_id: "game:potion".into(),
+            currency_id: "game:gold".into(),
+            base_price: 100,
+            modifiers: Vec::new(),
+            faction_reputations: BTreeMap::from([("game:guild".into(), 60)]),
+        };
+        assert_eq!(resolve_price(&GuildDiscount, &context).unwrap(), 90);
+        assert_eq!(resolve_price(&DefaultPriceResolver, &context).unwrap(), 100);
     }
 
     #[test]

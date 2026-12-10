@@ -3,7 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{engine::EngineError, event::OpenRpgEvent};
+use crate::{
+    command::CommandOutcome,
+    engine::{EngineError, ModuleRegistrar},
+    event::OpenRpgEvent,
+    module::ModuleDescriptor,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QuestStatus {
@@ -11,6 +16,54 @@ pub enum QuestStatus {
     Active,
     Completed,
     Failed,
+}
+
+/// The nine objective families defined by the quest specification.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestObjectiveType {
+    KillEntityType,
+    CollectItem,
+    ReachLocation,
+    TalkToNpc,
+    SetWorldFlag,
+    SurviveEncounter,
+    CraftItem,
+    DialogueChoice,
+    SkillCheck,
+}
+
+impl QuestObjectiveType {
+    pub fn event_type(self) -> &'static str {
+        match self {
+            Self::KillEntityType => "combat.entity_killed",
+            Self::CollectItem => "inventory.item_collected",
+            Self::ReachLocation => "world.location_reached",
+            Self::TalkToNpc => "dialogue.npc_talked",
+            Self::SetWorldFlag => "world.flag_set",
+            Self::SurviveEncounter => "encounter.survived",
+            Self::CraftItem => "crafting.item_crafted",
+            Self::DialogueChoice => "dialogue.choice_made",
+            Self::SkillCheck => "skill.check_completed",
+        }
+    }
+}
+
+/// Typed reward instructions returned to the engine for atomic application.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum QuestReward {
+    Experience { amount: u64 },
+    Item { item_id: String, quantity: u32 },
+    WorldFlag { key: String, value: bool },
+    Reputation { faction_id: String, amount: i64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QuestOutcomeResult {
+    pub quest_id: String,
+    pub outcome_id: String,
+    pub rewards: Vec<QuestReward>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,6 +97,13 @@ impl EventCondition {
                 .iter()
                 .all(|(key, expected)| event.payload().get(key) == Some(expected))
     }
+
+    fn increment(&self, event: &OpenRpgEvent) -> u64 {
+        ["quantity", "amount", "count"]
+            .iter()
+            .find_map(|key| event.payload().get(*key).and_then(Value::as_u64))
+            .unwrap_or(1)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,6 +113,8 @@ pub struct QuestObjective {
     target: u64,
     prerequisites: BTreeSet<String>,
     hidden: bool,
+    #[serde(default)]
+    objective_type: Option<QuestObjectiveType>,
 }
 
 impl QuestObjective {
@@ -63,7 +125,21 @@ impl QuestObjective {
             target,
             prerequisites: BTreeSet::new(),
             hidden: false,
+            objective_type: None,
         }
+    }
+    pub fn typed(id: impl Into<String>, objective_type: QuestObjectiveType, target: u64) -> Self {
+        Self {
+            objective_type: Some(objective_type),
+            ..Self::new(id, EventCondition::new(objective_type.event_type()), target)
+        }
+    }
+    pub fn objective_type(&self) -> Option<QuestObjectiveType> {
+        self.objective_type
+    }
+    pub fn matching(mut self, key: impl Into<String>, value: Value) -> Self {
+        self.condition = self.condition.matching(key, value);
+        self
     }
     pub fn requiring(mut self, objective_id: impl Into<String>) -> Self {
         self.prerequisites.insert(objective_id.into());
@@ -97,6 +173,12 @@ pub struct QuestDefinition {
     objectives: BTreeMap<String, QuestObjective>,
     outcomes: BTreeSet<String>,
     repeatable: bool,
+    #[serde(default)]
+    time_limit_ticks: Option<u64>,
+    #[serde(default)]
+    failure_conditions: Vec<EventCondition>,
+    #[serde(default)]
+    outcome_rewards: BTreeMap<String, Vec<QuestReward>>,
 }
 
 impl QuestDefinition {
@@ -107,6 +189,9 @@ impl QuestDefinition {
             objectives: BTreeMap::new(),
             outcomes: BTreeSet::new(),
             repeatable: false,
+            time_limit_ticks: None,
+            failure_conditions: Vec::new(),
+            outcome_rewards: BTreeMap::new(),
         }
     }
     pub fn requiring_quest(mut self, quest_id: impl Into<String>) -> Self {
@@ -124,6 +209,27 @@ impl QuestDefinition {
     pub fn repeatable(mut self, repeatable: bool) -> Self {
         self.repeatable = repeatable;
         self
+    }
+    pub fn time_limit(mut self, ticks: u64) -> Self {
+        self.time_limit_ticks = Some(ticks);
+        self
+    }
+    pub fn fail_when(mut self, condition: EventCondition) -> Self {
+        self.failure_conditions.push(condition);
+        self
+    }
+    pub fn outcome_with_rewards(
+        mut self,
+        outcome_id: impl Into<String>,
+        rewards: Vec<QuestReward>,
+    ) -> Self {
+        let id = outcome_id.into();
+        self.outcomes.insert(id.clone());
+        self.outcome_rewards.insert(id, rewards);
+        self
+    }
+    pub fn time_limit_ticks(&self) -> Option<u64> {
+        self.time_limit_ticks
     }
     pub fn id(&self) -> &str {
         &self.id
@@ -166,6 +272,30 @@ impl QuestDefinition {
                     return Err(EngineError::validation(
                         "QUEST_OBJECTIVE_CYCLE",
                         format!("objective {id} depends on itself"),
+                    ));
+                }
+            }
+        }
+        for (outcome, rewards) in &self.outcome_rewards {
+            if !self.outcomes.contains(outcome) {
+                return Err(EngineError::validation(
+                    "QUEST_REWARD_OUTCOME_UNKNOWN",
+                    format!("rewards refer to undefined outcome {outcome}"),
+                ));
+            }
+            for reward in rewards {
+                let invalid = match reward {
+                    QuestReward::Item { item_id, quantity } => {
+                        item_id.trim().is_empty() || *quantity == 0
+                    }
+                    QuestReward::WorldFlag { key, .. } => key.trim().is_empty(),
+                    QuestReward::Reputation { faction_id, .. } => faction_id.trim().is_empty(),
+                    QuestReward::Experience { .. } => false,
+                };
+                if invalid {
+                    return Err(EngineError::validation(
+                        "QUEST_REWARD_INVALID",
+                        format!("outcome {outcome} contains an invalid reward"),
                     ));
                 }
             }
@@ -224,6 +354,10 @@ pub struct QuestState {
     status: QuestStatus,
     objectives: BTreeMap<String, ObjectiveProgress>,
     selected_outcome: Option<String>,
+    #[serde(default)]
+    accepted_at_tick: Option<u64>,
+    #[serde(default)]
+    expires_at_tick: Option<u64>,
 }
 
 impl QuestState {
@@ -244,6 +378,8 @@ impl QuestState {
                 })
                 .collect(),
             selected_outcome: None,
+            accepted_at_tick: None,
+            expires_at_tick: None,
         }
     }
     pub fn status(&self) -> QuestStatus {
@@ -254,6 +390,12 @@ impl QuestState {
     }
     pub fn selected_outcome(&self) -> Option<&str> {
         self.selected_outcome.as_deref()
+    }
+    pub fn expires_at_tick(&self) -> Option<u64> {
+        self.expires_at_tick
+    }
+    pub fn accepted_at_tick(&self) -> Option<u64> {
+        self.accepted_at_tick
     }
 }
 
@@ -286,6 +428,10 @@ impl QuestLog {
     }
     pub fn state(&self, id: &str) -> Option<&QuestState> {
         self.states.get(id)
+    }
+
+    pub fn states(&self) -> impl Iterator<Item = (&str, &QuestState)> {
+        self.states.iter().map(|(id, state)| (id.as_str(), state))
     }
 
     /// Validate quest prerequisite references and reject prerequisite cycles.
@@ -334,6 +480,10 @@ impl QuestLog {
     }
 
     pub fn accept(&mut self, id: &str) -> Result<(), EngineError> {
+        self.accept_at(id, 0)
+    }
+
+    pub fn accept_at(&mut self, id: &str, current_tick: u64) -> Result<(), EngineError> {
         let definition = self.definitions.get(id).ok_or_else(|| {
             EngineError::validation("QUEST_UNKNOWN", format!("quest {id} is not registered"))
         })?;
@@ -364,16 +514,50 @@ impl QuestLog {
         if state.objectives.is_empty() {
             state.status = QuestStatus::Completed;
         }
+        state.accepted_at_tick = Some(current_tick);
+        state.expires_at_tick = definition
+            .time_limit_ticks
+            .map(|limit| current_tick.saturating_add(limit));
         Ok(())
     }
 
+    /// Expires active quests whose deadline is at or before `current_tick`.
+    /// BTreeMap iteration makes simultaneous expiry order deterministic.
+    pub fn expire_due(&mut self, current_tick: u64) -> Vec<String> {
+        let mut expired = Vec::new();
+        for (id, state) in &mut self.states {
+            if state.status == QuestStatus::Active
+                && state
+                    .expires_at_tick
+                    .is_some_and(|deadline| current_tick >= deadline)
+            {
+                state.status = QuestStatus::Failed;
+                expired.push(id.clone());
+            }
+        }
+        expired
+    }
+
     pub fn process_event(&mut self, event: &OpenRpgEvent) -> Vec<String> {
-        let mut changed = Vec::new();
+        let mut changed: Vec<String> = self
+            .expire_due(event.tick())
+            .into_iter()
+            .map(|id| format!("{id}:expired"))
+            .collect();
         for (quest_id, definition) in &self.definitions {
             let Some(state) = self.states.get_mut(quest_id) else {
                 continue;
             };
             if state.status != QuestStatus::Active {
+                continue;
+            }
+            if definition
+                .failure_conditions
+                .iter()
+                .any(|condition| condition.matches(event))
+            {
+                state.status = QuestStatus::Failed;
+                changed.push(format!("{quest_id}:failed"));
                 continue;
             }
             for (objective_id, objective) in &definition.objectives {
@@ -393,7 +577,10 @@ impl QuestLog {
                 if progress.completed {
                     continue;
                 }
-                progress.count = progress.count.saturating_add(1).min(objective.target);
+                progress.count = progress
+                    .count
+                    .saturating_add(objective.condition.increment(event))
+                    .min(objective.target);
                 progress.completed = progress.count >= objective.target;
                 changed.push(format!("{quest_id}:{objective_id}"));
             }
@@ -419,6 +606,14 @@ impl QuestLog {
     }
 
     pub fn choose_outcome(&mut self, id: &str, outcome: &str) -> Result<(), EngineError> {
+        self.choose_outcome_result(id, outcome).map(|_| ())
+    }
+
+    pub fn choose_outcome_result(
+        &mut self,
+        id: &str,
+        outcome: &str,
+    ) -> Result<QuestOutcomeResult, EngineError> {
         let definition = self.definitions.get(id).ok_or_else(|| {
             EngineError::validation("QUEST_UNKNOWN", format!("quest {id} is not registered"))
         })?;
@@ -442,8 +637,85 @@ impl QuestLog {
             ));
         }
         state.selected_outcome = Some(outcome.to_string());
-        Ok(())
+        Ok(QuestOutcomeResult {
+            quest_id: id.to_string(),
+            outcome_id: outcome.to_string(),
+            rewards: definition
+                .outcome_rewards
+                .get(outcome)
+                .cloned()
+                .unwrap_or_default(),
+        })
     }
+}
+
+/// Optional quest package command/query registrations.
+pub struct QuestModule;
+
+impl QuestModule {
+    pub fn descriptor() -> ModuleDescriptor {
+        ModuleDescriptor::new("openrpg-quest", "0.1.0").on_register(register_quest_module)
+    }
+}
+
+pub fn register_quest_module(registrar: &mut ModuleRegistrar<'_>) -> Result<(), EngineError> {
+    registrar
+        .commands_mut()
+        .register("quest:accept", |context, command| {
+            let quest_id = required_payload_string(command.payload(), "quest_id")?;
+            context.accept_quest(quest_id)?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .commands_mut()
+        .register("quest:fail", |context, command| {
+            let quest_id = required_payload_string(command.payload(), "quest_id")?;
+            context.fail_quest(quest_id)?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .commands_mut()
+        .register("quest:choose_outcome", |context, command| {
+            let quest_id = required_payload_string(command.payload(), "quest_id")?;
+            let outcome_id = required_payload_string(command.payload(), "outcome_id")?;
+            context.choose_quest_outcome(quest_id, outcome_id)?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .queries_mut()
+        .register("quest:status", |context, input| {
+            let quest_id = required_payload_string(input, "quest_id")?;
+            context
+                .quest_log()
+                .state(quest_id)
+                .map(serde_json::to_value)
+                .transpose()
+                .map(|state| state.unwrap_or(Value::Null))
+                .map_err(|error| {
+                    EngineError::internal("QUEST_STATE_SERIALIZE_FAILED", error.to_string())
+                })
+        })?;
+    registrar
+        .queries_mut()
+        .register("quest:list", |context, _| {
+            serde_json::to_value(context.quest_log().states().collect::<BTreeMap<_, _>>()).map_err(
+                |error| EngineError::internal("QUEST_STATE_SERIALIZE_FAILED", error.to_string()),
+            )
+        })?;
+    Ok(())
+}
+
+fn required_payload_string<'a>(payload: &'a Value, key: &str) -> Result<&'a str, EngineError> {
+    payload
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            EngineError::validation(
+                "QUEST_COMMAND_ARGUMENT_INVALID",
+                format!("quest command requires a non-empty {key}"),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -524,5 +796,134 @@ mod tests {
         log.accept("empty").unwrap();
         assert_eq!(log.state("empty").unwrap().status(), QuestStatus::Completed);
         log.choose_outcome("empty", "unknown").unwrap_err();
+    }
+
+    #[test]
+    fn all_nine_typed_objective_families_have_stable_event_contracts() {
+        let types = [
+            QuestObjectiveType::KillEntityType,
+            QuestObjectiveType::CollectItem,
+            QuestObjectiveType::ReachLocation,
+            QuestObjectiveType::TalkToNpc,
+            QuestObjectiveType::SetWorldFlag,
+            QuestObjectiveType::SurviveEncounter,
+            QuestObjectiveType::CraftItem,
+            QuestObjectiveType::DialogueChoice,
+            QuestObjectiveType::SkillCheck,
+        ];
+        let definition = types.into_iter().enumerate().fold(
+            QuestDefinition::new("quest:all_types"),
+            |definition, (index, kind)| {
+                definition.objective(QuestObjective::typed(format!("objective_{index}"), kind, 1))
+            },
+        );
+        definition.validate().unwrap();
+        for kind in types {
+            assert!(!kind.event_type().is_empty());
+        }
+        assert_eq!(
+            definition
+                .objectives()
+                .values()
+                .filter(|objective| objective.objective_type().is_some())
+                .count(),
+            9
+        );
+        let mut log = QuestLog::new();
+        log.register(definition).unwrap();
+        log.accept("quest:all_types").unwrap();
+        for (index, kind) in types.into_iter().enumerate() {
+            let event = OpenRpgEvent::new(
+                format!("event:{index}"),
+                kind.event_type(),
+                index as u64,
+                json!({}),
+            );
+            log.process_event(&event);
+        }
+        assert_eq!(
+            log.state("quest:all_types").unwrap().status(),
+            QuestStatus::Completed
+        );
+    }
+
+    #[test]
+    fn timed_quests_expire_at_deadline_and_failure_conditions_fail_early() {
+        let timed = QuestDefinition::new("quest:timed")
+            .time_limit(5)
+            .objective(QuestObjective::new("wait", EventCondition::new("never"), 1));
+        let doomed = QuestDefinition::new("quest:doomed")
+            .fail_when(EventCondition::new("escort.killed"))
+            .objective(QuestObjective::new(
+                "escort",
+                EventCondition::new("escort.safe"),
+                1,
+            ));
+        let mut log = QuestLog::new();
+        log.register(timed).unwrap();
+        log.register(doomed).unwrap();
+        log.accept_at("quest:timed", 10).unwrap();
+        log.accept_at("quest:doomed", 10).unwrap();
+        assert!(log.expire_due(14).is_empty());
+        assert_eq!(log.expire_due(15), vec!["quest:timed"]);
+        assert_eq!(
+            log.state("quest:timed").unwrap().status(),
+            QuestStatus::Failed
+        );
+        log.process_event(&OpenRpgEvent::new("e", "escort.killed", 11, json!({})));
+        assert_eq!(
+            log.state("quest:doomed").unwrap().status(),
+            QuestStatus::Failed
+        );
+    }
+
+    #[test]
+    fn outcome_selection_returns_typed_rewards_for_atomic_engine_application() {
+        let definition = QuestDefinition::new("quest:reward").outcome_with_rewards(
+            "saved_village",
+            vec![
+                QuestReward::Experience { amount: 125 },
+                QuestReward::Item {
+                    item_id: "item:medal".into(),
+                    quantity: 1,
+                },
+                QuestReward::WorldFlag {
+                    key: "village.saved".into(),
+                    value: true,
+                },
+                QuestReward::Reputation {
+                    faction_id: "faction:town".into(),
+                    amount: 10,
+                },
+            ],
+        );
+        let mut log = QuestLog::new();
+        log.register(definition).unwrap();
+        log.accept("quest:reward").unwrap();
+        let result = log
+            .choose_outcome_result("quest:reward", "saved_village")
+            .unwrap();
+        assert_eq!(result.quest_id, "quest:reward");
+        assert_eq!(result.rewards.len(), 4);
+        assert_eq!(
+            log.state("quest:reward").unwrap().selected_outcome(),
+            Some("saved_village")
+        );
+    }
+
+    #[test]
+    fn objective_event_quantity_advances_counter_by_reported_amount() {
+        let definition = QuestDefinition::new("quest:bulk_collect").objective(
+            QuestObjective::typed("ore", QuestObjectiveType::CollectItem, 5),
+        );
+        let mut log = QuestLog::new();
+        log.register(definition).unwrap();
+        log.accept("quest:bulk_collect").unwrap();
+        let event = OpenRpgEvent::new("e", "inventory.item_collected", 1, json!({"quantity": 3}));
+        log.process_event(&event);
+        assert_eq!(
+            log.state("quest:bulk_collect").unwrap().objectives()["ore"].count(),
+            3
+        );
     }
 }

@@ -32,6 +32,10 @@ impl DeterministicRng {
         Self { state }
     }
 
+    pub fn is_valid_state(state: &[u64; 4]) -> bool {
+        state.iter().any(|value| *value != 0)
+    }
+
     pub fn state(&self) -> [u64; 4] {
         self.state
     }

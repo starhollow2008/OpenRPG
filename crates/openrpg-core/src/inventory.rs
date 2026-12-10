@@ -174,6 +174,31 @@ impl ItemTemplate {
     pub fn container_limits(&self) -> Option<InventoryLimits> {
         self.container_limits
     }
+
+    pub fn validate(&self) -> Result<(), EngineError> {
+        NamespacedId::parse(&self.id)?;
+        if self.max_stack == 0
+            || !self.weight.is_finite()
+            || self.weight < 0.0
+            || !self.volume.is_finite()
+            || self.volume < 0.0
+            || self
+                .max_durability
+                .is_some_and(|value| !value.is_finite() || value <= 0.0)
+        {
+            return Err(EngineError::validation(
+                "ITEM_TEMPLATE_INVALID",
+                format!(
+                    "item template {} has invalid stack, dimensions, or durability values",
+                    self.id
+                ),
+            ));
+        }
+        if let Some(limits) = self.container_limits {
+            limits.validate()?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -338,6 +363,7 @@ pub struct Inventory {
     #[serde(default)]
     limits: InventoryLimits,
     #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     owner: Option<String>,
     #[serde(default)]
     used_weight: f64,
@@ -843,6 +869,83 @@ impl Inventory {
                 .containers
                 .values()
                 .all(|container| container.inventory.is_empty())
+    }
+
+    pub fn validate(&self) -> Result<(), EngineError> {
+        self.limits.validate()?;
+        if self
+            .owner
+            .as_ref()
+            .is_some_and(|owner| owner.trim().is_empty())
+            || !self.used_weight.is_finite()
+            || self.used_weight < 0.0
+            || !self.used_volume.is_finite()
+            || self.used_volume < 0.0
+        {
+            return Err(EngineError::validation(
+                "INVENTORY_STATE_INVALID",
+                "inventory owner and usage totals are invalid",
+            ));
+        }
+        let mut weight = 0.0;
+        let mut volume = 0.0;
+        for (id, stack) in &self.stacks {
+            NamespacedId::parse(id)?;
+            if stack.item_id != *id
+                || stack.quantity == 0
+                || !stack.weight_per_unit.is_finite()
+                || stack.weight_per_unit < 0.0
+                || !stack.volume_per_unit.is_finite()
+                || stack.volume_per_unit < 0.0
+            {
+                return Err(EngineError::validation(
+                    "INVENTORY_STACK_INVALID",
+                    format!("inventory stack {id} is invalid"),
+                ));
+            }
+            weight += stack.weight_per_unit * stack.quantity as f64;
+            volume += stack.volume_per_unit * stack.quantity as f64;
+        }
+        for (id, instance) in &self.instances {
+            NamespacedId::parse(id)?;
+            NamespacedId::parse(&instance.template_id)?;
+            if instance.instance_id != *id
+                || !instance.weight.is_finite()
+                || instance.weight < 0.0
+                || !instance.volume.is_finite()
+                || instance.volume < 0.0
+                || instance
+                    .durability
+                    .is_some_and(|value| !value.is_finite() || value < 0.0)
+            {
+                return Err(EngineError::validation(
+                    "INVENTORY_INSTANCE_INVALID",
+                    format!("inventory instance {id} is invalid"),
+                ));
+            }
+            weight += instance.weight;
+            volume += instance.volume;
+        }
+        if (weight - self.used_weight).abs() > 0.000_001
+            || (volume - self.used_volume).abs() > 0.000_001
+        {
+            return Err(EngineError::validation(
+                "INVENTORY_TOTALS_MISMATCH",
+                "inventory usage totals do not match stored stacks and instances",
+            ));
+        }
+        for (id, container) in &self.containers {
+            NamespacedId::parse(id)?;
+            if container.id != *id {
+                return Err(EngineError::validation(
+                    "INVENTORY_CONTAINER_INVALID",
+                    format!("container key {id} does not match its ID"),
+                ));
+            }
+            container.limits.validate()?;
+            container.inventory.validate()?;
+        }
+        Ok(())
     }
     pub fn stacks(&self) -> impl Iterator<Item = &ItemStack> {
         self.stacks.values()

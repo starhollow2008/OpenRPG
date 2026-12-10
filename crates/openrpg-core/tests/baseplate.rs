@@ -1,12 +1,16 @@
 use openrpg_core::{
-    Command, CommandOutcome, CommandResult, ComponentSchema, EngineConfig, EntityId, Equipment,
-    EquipmentDefinition, Inventory, ModuleDescriptor, OpenRpgCore, ResourcePool, StatBlock,
+    Command, CommandOutcome, CommandResult, EngineConfig, EntityId, Equipment, EquipmentDefinition,
+    Inventory, ModuleDescriptor, OpenRpgCore, ResourcePool, StatBlock,
 };
 use serde_json::json;
 
 fn create_baseplate_engine() -> OpenRpgCore {
     let mut engine = OpenRpgCore::new(EngineConfig::default().with_seed(7));
-    engine.register_module(ModuleDescriptor::new("openrpg-core", "0.1.0"));
+    engine
+        .register_module(ModuleDescriptor::new("openrpg-core", "0.1.0"))
+        .unwrap();
+    register_baseplate_frontend_command(&mut engine);
+    load_baseplate_content(&mut engine);
     engine.boot().expect("core module should boot");
     engine
 }
@@ -43,22 +47,6 @@ fn load_baseplate_content(engine: &mut OpenRpgCore) {
 }
 
 fn create_baseplate_hero(engine: &mut OpenRpgCore) -> EntityId {
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:identity"));
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:stats"));
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:resources"));
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:inventory"));
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:equipment"));
-
     engine
         .entities_mut()
         .create_with_component(
@@ -138,20 +126,18 @@ fn register_baseplate_frontend_command(engine: &mut OpenRpgCore) {
             let value = command.payload()["value"].clone();
 
             ctx.set_world_value(key, value.clone());
-            ctx.emit("world.flagSet", json!({ "key": key, "value": value }));
+            ctx.emit("world.flagSet", json!({ "key": key, "value": value }))?;
 
             Ok(CommandOutcome)
-        });
+        })
+        .unwrap();
 }
 
 #[test]
 fn baseplate_core_flow_runs_with_content_entities_commands_ticks_and_save_restore() {
     let mut engine = create_baseplate_engine();
-    load_baseplate_content(&mut engine);
     let hero_id = create_baseplate_hero(&mut engine);
     attach_baseplate_mechanics(&mut engine, &hero_id);
-    register_baseplate_frontend_command(&mut engine);
-
     let result = engine
         .execute(Command::new(
             "world.setFlag",
@@ -160,7 +146,7 @@ fn baseplate_core_flow_runs_with_content_entities_commands_ticks_and_save_restor
         .expect("registered command should execute");
     assert!(matches!(result, CommandResult::Success(_)));
 
-    let tick = engine.tick(16);
+    let tick = engine.tick(16).unwrap();
     assert_eq!(tick.tick(), 1);
     assert_eq!(tick.events()[0].event_type(), "world.flagSet");
     assert_eq!(engine.world_value("tutorial.done"), Some(&json!(true)));
@@ -246,11 +232,8 @@ fn baseplate_core_flow_runs_with_content_entities_commands_ticks_and_save_restor
 #[test]
 fn baseplate_snippets_cover_current_debug_world_surface() {
     let mut engine = create_baseplate_engine();
-    load_baseplate_content(&mut engine);
     let hero_id = create_baseplate_hero(&mut engine);
     attach_baseplate_mechanics(&mut engine, &hero_id);
-    register_baseplate_frontend_command(&mut engine);
-
     assert!(engine.is_booted());
     assert!(engine.content().get("mygame:potion_small").is_some());
     assert!(engine.entities().get(&hero_id).is_some());

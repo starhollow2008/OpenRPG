@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
 use crate::{content::ContentPack, engine::EngineError, namespaced_id::NamespacedId};
@@ -196,6 +197,102 @@ pub fn validate_mod_pack(manifest: &ModManifest, pack: &ContentPack) -> Result<(
     Ok(())
 }
 
+/// Applies mod packs in dependency order, replacing only explicitly declared targets.
+/// Independent mods are ordered by ID so the result is stable across input ordering.
+pub fn resolve_mod_packs(
+    base: &ContentPack,
+    manifests: &[ModManifest],
+    packs: &BTreeMap<String, ContentPack>,
+    engine_version: &str,
+) -> Result<ContentPack, EngineError> {
+    base.validate_limits()?;
+    for manifest in manifests {
+        manifest.validate(engine_version)?;
+    }
+    let order = resolve_mod_order(manifests)?;
+    let manifests_by_id = manifests
+        .iter()
+        .map(|manifest| (manifest.metadata.id.as_str(), manifest))
+        .collect::<BTreeMap<_, _>>();
+    for id in packs.keys() {
+        if !manifests_by_id.contains_key(id.as_str()) {
+            return Err(EngineError::validation(
+                "MOD_MANIFEST_MISSING",
+                format!("content pack supplied for unlisted mod {id}"),
+            ));
+        }
+    }
+
+    let mut resolved = BTreeMap::new();
+    for entry in base.entries() {
+        entry.validate_shape()?;
+        if resolved
+            .insert(entry.id().to_owned(), entry.clone())
+            .is_some()
+        {
+            return Err(EngineError::validation(
+                "CONTENT_ID_DUPLICATE",
+                format!("base content defines {} more than once", entry.id()),
+            ));
+        }
+    }
+
+    for id in order {
+        let manifest = manifests_by_id[id.as_str()];
+        let pack = packs.get(&id).ok_or_else(|| {
+            EngineError::validation(
+                "MOD_CONTENT_PACK_MISSING",
+                format!("no content pack supplied for mod {id}"),
+            )
+        })?;
+        pack.validate_limits()?;
+        validate_mod_pack(manifest, pack)?;
+        let mut mod_entry_ids = BTreeSet::new();
+        for entry in pack.entries() {
+            if !mod_entry_ids.insert(entry.id()) {
+                return Err(EngineError::validation(
+                    "CONTENT_ID_DUPLICATE",
+                    format!("mod {id} defines {} more than once", entry.id()),
+                ));
+            }
+        }
+
+        for override_id in &manifest.overrides {
+            if !resolved.contains_key(override_id) {
+                return Err(EngineError::validation(
+                    "MOD_OVERRIDE_TARGET_MISSING",
+                    format!("mod {id} overrides missing content {override_id}"),
+                ));
+            }
+            if !pack.entries().iter().any(|entry| entry.id() == override_id) {
+                return Err(EngineError::validation(
+                    "MOD_OVERRIDE_CONTENT_MISSING",
+                    format!("mod {id} declares override {override_id} but does not define it"),
+                ));
+            }
+        }
+
+        for entry in pack.entries() {
+            if resolved.contains_key(entry.id())
+                && !manifest.overrides.iter().any(|target| target == entry.id())
+            {
+                return Err(EngineError::validation(
+                    "MOD_OVERRIDE_NOT_DECLARED",
+                    format!(
+                        "mod {id} replaces {} without declaring it in overrides",
+                        entry.id()
+                    ),
+                ));
+            }
+            resolved.insert(entry.id().to_owned(), entry.clone());
+        }
+    }
+
+    let pack = ContentPack::new(resolved.into_values().collect());
+    pack.validate_limits()?;
+    Ok(pack)
+}
+
 fn valid_mod_id(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -203,52 +300,24 @@ fn valid_mod_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
-fn parse_version(input: &str) -> Result<(u64, u64, u64), EngineError> {
-    let core = input.split(['-', '+']).next().unwrap_or(input);
-    let mut parts = core.split('.');
-    let parse = |part: Option<&str>| part.and_then(|s| s.parse::<u64>().ok());
-    let version = (
-        parse(parts.next()),
-        parse(parts.next()),
-        parse(parts.next()),
-    );
-    match version {
-        (Some(a), Some(b), Some(c)) if parts.next().is_none() => Ok((a, b, c)),
-        _ => Err(EngineError::validation(
+fn parse_version(input: &str) -> Result<Version, EngineError> {
+    Version::parse(input).map_err(|error| {
+        EngineError::validation(
             "MOD_VERSION_INVALID",
-            format!("invalid semantic version {input:?}"),
-        )),
-    }
+            format!("invalid semantic version {input:?}: {error}"),
+        )
+    })
 }
 
 fn version_matches(current: &str, requirement: &str) -> Result<bool, EngineError> {
     let current = parse_version(current)?;
-    let req = requirement.trim();
-    if let Some(v) = req.strip_prefix(">=") {
-        return Ok(current >= parse_version(v.trim())?);
-    }
-    if let Some(v) = req.strip_prefix('=') {
-        return Ok(current == parse_version(v.trim())?);
-    }
-    if let Some(v) = req.strip_prefix('^') {
-        let base = parse_version(v.trim())?;
-        let upper_matches = if base.0 > 0 {
-            current.0 == base.0
-        } else if base.1 > 0 {
-            current.0 == 0 && current.1 == base.1
-        } else {
-            current.0 == 0 && current.1 == 0 && current.2 == base.2
-        };
-        return Ok(current >= base && upper_matches);
-    }
-    if let Some(v) = req.strip_prefix('~') {
-        let base = parse_version(v.trim())?;
-        return Ok(current >= base && current.0 == base.0 && current.1 == base.1);
-    }
-    Err(EngineError::validation(
-        "MOD_VERSION_REQUIREMENT_INVALID",
-        format!("unsupported engine version requirement {requirement:?}"),
-    ))
+    let requirement = VersionReq::parse(requirement).map_err(|error| {
+        EngineError::validation(
+            "MOD_VERSION_REQUIREMENT_INVALID",
+            format!("invalid engine version requirement {requirement:?}: {error}"),
+        )
+    })?;
+    Ok(requirement.matches(&current))
 }
 
 #[cfg(test)]
@@ -273,6 +342,21 @@ mod tests {
         let m = ModManifest::from_toml("[mod]\nid='community_magic'\nname='Magic'\nversion='1.0.0'\nrequires_engine='>=0.3.0'\n[content]\nroot='content/'\n").unwrap();
         m.validate("0.3.1").unwrap();
         assert_eq!(m.metadata.id, "community_magic");
+    }
+
+    #[test]
+    fn supports_full_semver_prerelease_and_compound_requirements() {
+        let mut manifest = manifest("community_magic", vec![]);
+        manifest.metadata.version = "1.2.3-beta.1+build.5".into();
+        manifest.metadata.requires_engine = ">=1.2.3-beta.1, <2.0.0".into();
+        manifest.validate("1.2.3-beta.2").unwrap();
+        assert_eq!(
+            manifest.validate("1.2.2").unwrap_err().code(),
+            "MOD_ENGINE_VERSION_INCOMPATIBLE"
+        );
+        manifest.metadata.requires_engine = "^0.0.3".into();
+        assert!(version_matches("0.0.3", "^0.0.3").unwrap());
+        assert!(!version_matches("0.0.4", "^0.0.3").unwrap());
     }
     #[test]
     fn resolves_dependencies_before_dependents() {
@@ -300,6 +384,47 @@ mod tests {
         assert_eq!(
             validate_mod_pack(&m, &pack).unwrap_err().code(),
             "MOD_CONTENT_NAMESPACE"
+        );
+    }
+
+    #[test]
+    fn resolves_explicit_overrides_after_base_content() {
+        let mut m = manifest("modder", vec![]);
+        m.overrides = vec!["base:sword".into()];
+        let base = ContentPack::new(vec![crate::content::ContentEntry::new(
+            "item",
+            "base:sword",
+            serde_json::json!({"damage": 2}),
+        )]);
+        let mod_pack = ContentPack::new(vec![crate::content::ContentEntry::new(
+            "item",
+            "base:sword",
+            serde_json::json!({"damage": 5}),
+        )]);
+        let packs = BTreeMap::from([("modder".into(), mod_pack)]);
+        let resolved = resolve_mod_packs(&base, &[m], &packs, "1.0.0").unwrap();
+        assert_eq!(resolved.entries()[0].data()["damage"], 5);
+    }
+
+    #[test]
+    fn rejects_replacements_without_explicit_override_declarations() {
+        let m = manifest("modder", vec![]);
+        let base = ContentPack::new(vec![crate::content::ContentEntry::new(
+            "item",
+            "modder:sword",
+            serde_json::json!({"damage": 2}),
+        )]);
+        let mod_pack = ContentPack::new(vec![crate::content::ContentEntry::new(
+            "item",
+            "modder:sword",
+            serde_json::json!({"damage": 5}),
+        )]);
+        let packs = BTreeMap::from([("modder".into(), mod_pack)]);
+        assert_eq!(
+            resolve_mod_packs(&base, &[m], &packs, "1.0.0")
+                .unwrap_err()
+                .code(),
+            "MOD_OVERRIDE_NOT_DECLARED"
         );
     }
 }

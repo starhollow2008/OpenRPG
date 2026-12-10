@@ -3,8 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::engine::EngineError;
+use crate::command::CommandOutcome;
+use crate::engine::{EngineError, ModuleRegistrar};
+use crate::module::ModuleDescriptor;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct FactionDefinition {
@@ -287,6 +290,96 @@ impl FactionState {
             )
         })
     }
+}
+
+/// Optional faction package command and query registrations.
+pub struct FactionModule;
+
+impl FactionModule {
+    pub fn descriptor() -> ModuleDescriptor {
+        ModuleDescriptor::new("openrpg-factions", "0.1.0").on_register(register_faction_module)
+    }
+}
+
+pub fn register_faction_module(registrar: &mut ModuleRegistrar<'_>) -> Result<(), EngineError> {
+    registrar
+        .commands_mut()
+        .register("faction:join", |context, command| {
+            let entity_id = required_string(command.payload(), "entity_id")?;
+            let faction_id = required_string(command.payload(), "faction_id")?;
+            let rank = command
+                .payload()
+                .get("rank")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            context.join_faction(entity_id, faction_id, rank)?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .commands_mut()
+        .register("faction:leave", |context, command| {
+            context.leave_faction(
+                required_string(command.payload(), "entity_id")?,
+                required_string(command.payload(), "faction_id")?,
+            )?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .commands_mut()
+        .register("faction:adjust_reputation", |context, command| {
+            let entity_id = required_string(command.payload(), "entity_id")?;
+            let faction_id = required_string(command.payload(), "faction_id")?;
+            let amount = command
+                .payload()
+                .get("amount")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| {
+                    EngineError::validation(
+                        "FACTION_COMMAND_ARGUMENT_INVALID",
+                        "reputation amount must be an integer",
+                    )
+                })?;
+            context.adjust_faction_reputation(entity_id, faction_id, amount)?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .queries_mut()
+        .register("faction:reputation", |context, input| {
+            let entity_id = required_string(input, "entity_id")?;
+            let faction_id = required_string(input, "faction_id")?;
+            Ok(context
+                .factions()
+                .reputation(entity_id, faction_id)
+                .map_or(Value::Null, Value::from))
+        })?;
+    registrar
+        .queries_mut()
+        .register("faction:relationship", |context, input| {
+            let entity_id = required_string(input, "entity_id")?;
+            let faction_id = required_string(input, "faction_id")?;
+            serde_json::to_value(context.factions().relationship(entity_id, faction_id)?).map_err(
+                |error| {
+                    EngineError::internal(
+                        "FACTION_RELATIONSHIP_SERIALIZE_FAILED",
+                        error.to_string(),
+                    )
+                },
+            )
+        })?;
+    Ok(())
+}
+
+fn required_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, EngineError> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            EngineError::validation(
+                "FACTION_COMMAND_ARGUMENT_INVALID",
+                format!("faction command requires a non-empty {key}"),
+            )
+        })
 }
 
 fn pair_key(a: &str, b: &str) -> String {

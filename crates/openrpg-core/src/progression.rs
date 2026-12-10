@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::EngineError;
+use crate::command::CommandOutcome;
+use crate::engine::{EngineError, ModuleRegistrar};
+use crate::module::ModuleDescriptor;
 
 /// XP thresholds are cumulative: entry `n - 1` is the total XP needed for level `n`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -57,6 +59,75 @@ pub struct Progression {
     level: u32,
     skill_points: u32,
     unlocked_perks: BTreeSet<String>,
+    #[serde(default)]
+    skill_use: BTreeMap<String, u64>,
+    #[serde(default)]
+    milestones: BTreeSet<String>,
+    #[serde(default)]
+    classes: BTreeMap<String, u32>,
+    #[serde(default)]
+    reputation: BTreeMap<String, i64>,
+    #[serde(default)]
+    story_flags: BTreeSet<String>,
+}
+
+/// Supported ways for a game to award progression.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "model", rename_all = "snake_case")]
+pub enum ProgressionModel {
+    Xp,
+    SkillUse {
+        skill_id: String,
+        uses_per_point: u64,
+    },
+    Milestone {
+        milestone_id: String,
+        skill_points: u32,
+    },
+    Class {
+        class_id: String,
+        max_level: u32,
+    },
+    Multiclass {
+        class_caps: BTreeMap<String, u32>,
+        max_classes: usize,
+    },
+    Classless,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "signal", rename_all = "snake_case")]
+pub enum ProgressionSignal {
+    SkillUse { skill_id: String, amount: u64 },
+    Milestone { milestone_id: String },
+    ClassLevel { class_id: String, level: u32 },
+}
+
+/// Conditions that gate a perk, class, milestone, or other progression unlock.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressionGate {
+    pub minimum_level: u32,
+    pub required_classes: BTreeSet<String>,
+    pub minimum_reputation: BTreeMap<String, i64>,
+    pub required_story_flags: BTreeSet<String>,
+    pub required_milestones: BTreeSet<String>,
+}
+
+impl ProgressionGate {
+    pub fn is_met(&self, progression: &Progression) -> bool {
+        progression.level >= self.minimum_level
+            && self
+                .required_classes
+                .iter()
+                .all(|id| progression.classes.contains_key(id))
+            && self.minimum_reputation.iter().all(|(id, min)| {
+                progression.reputation.get(id).copied().unwrap_or(i64::MIN) >= *min
+            })
+            && self
+                .required_story_flags
+                .is_subset(&progression.story_flags)
+            && self.required_milestones.is_subset(&progression.milestones)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +146,18 @@ impl Progression {
     pub fn xp(&self) -> u64 {
         self.xp
     }
+
+    /// Adds XP to the persisted total without choosing a level curve.
+    /// Games that award levels should use `award_xp` with their configured curve.
+    pub fn add_xp_total(&mut self, amount: u64) -> Result<u64, EngineError> {
+        self.xp = self.xp.checked_add(amount).ok_or_else(|| {
+            EngineError::validation(
+                "PROGRESSION_XP_OVERFLOW",
+                "awarded XP exceeds the supported total",
+            )
+        })?;
+        Ok(self.xp)
+    }
     pub fn level(&self) -> u32 {
         self.level
     }
@@ -83,6 +166,242 @@ impl Progression {
     }
     pub fn unlocked_perks(&self) -> &BTreeSet<String> {
         &self.unlocked_perks
+    }
+
+    pub fn skill_use(&self) -> &BTreeMap<String, u64> {
+        &self.skill_use
+    }
+    pub fn milestones(&self) -> &BTreeSet<String> {
+        &self.milestones
+    }
+    pub fn classes(&self) -> &BTreeMap<String, u32> {
+        &self.classes
+    }
+    pub fn reputation(&self) -> &BTreeMap<String, i64> {
+        &self.reputation
+    }
+    pub fn story_flags(&self) -> &BTreeSet<String> {
+        &self.story_flags
+    }
+
+    pub fn record_skill_use(
+        &mut self,
+        skill_id: &str,
+        amount: u64,
+        uses_per_point: u64,
+    ) -> Result<u32, EngineError> {
+        if skill_id.trim().is_empty() || uses_per_point == 0 {
+            return Err(EngineError::validation(
+                "PROGRESSION_SKILL_USE_INVALID",
+                "skill id and uses per point must be valid",
+            ));
+        }
+        let current = self.skill_use.get(skill_id).copied().unwrap_or(0);
+        let total = current.checked_add(amount).ok_or_else(|| {
+            EngineError::validation(
+                "PROGRESSION_SKILL_USE_OVERFLOW",
+                "skill use total overflowed",
+            )
+        })?;
+        let gained = (total / uses_per_point).saturating_sub(current / uses_per_point);
+        let gained = u32::try_from(gained).map_err(|_| {
+            EngineError::validation(
+                "PROGRESSION_SKILL_POINT_OVERFLOW",
+                "skill use points exceed supported range",
+            )
+        })?;
+        let points = self.skill_points.checked_add(gained).ok_or_else(|| {
+            EngineError::validation(
+                "PROGRESSION_SKILL_POINT_OVERFLOW",
+                "skill point total exceeds supported range",
+            )
+        })?;
+        self.skill_use.insert(skill_id.to_string(), total);
+        self.skill_points = points;
+        Ok(gained)
+    }
+
+    pub fn award_milestone(
+        &mut self,
+        milestone_id: &str,
+        skill_points: u32,
+    ) -> Result<bool, EngineError> {
+        if milestone_id.trim().is_empty() {
+            return Err(EngineError::validation(
+                "PROGRESSION_MILESTONE_INVALID",
+                "milestone id cannot be empty",
+            ));
+        }
+        if self.milestones.contains(milestone_id) {
+            return Ok(false);
+        }
+        let points = self.skill_points.checked_add(skill_points).ok_or_else(|| {
+            EngineError::validation(
+                "PROGRESSION_SKILL_POINT_OVERFLOW",
+                "skill point total exceeds supported range",
+            )
+        })?;
+        self.milestones.insert(milestone_id.to_string());
+        self.skill_points = points;
+        Ok(true)
+    }
+
+    pub fn set_class_level(
+        &mut self,
+        class_id: &str,
+        level: u32,
+        max_level: u32,
+    ) -> Result<(), EngineError> {
+        if class_id.trim().is_empty() || max_level == 0 || level > max_level {
+            return Err(EngineError::validation(
+                "PROGRESSION_CLASS_LEVEL_INVALID",
+                "class id, level and class cap are invalid",
+            ));
+        }
+        self.classes.insert(class_id.to_string(), level);
+        Ok(())
+    }
+
+    pub fn set_reputation(&mut self, faction_id: &str, value: i64) -> Result<(), EngineError> {
+        if faction_id.trim().is_empty() {
+            return Err(EngineError::validation(
+                "PROGRESSION_REPUTATION_INVALID",
+                "faction id cannot be empty",
+            ));
+        }
+        self.reputation.insert(faction_id.to_string(), value);
+        Ok(())
+    }
+
+    pub fn set_story_flag(&mut self, flag: &str, enabled: bool) -> Result<(), EngineError> {
+        if flag.trim().is_empty() {
+            return Err(EngineError::validation(
+                "PROGRESSION_STORY_FLAG_INVALID",
+                "story flag cannot be empty",
+            ));
+        }
+        if enabled {
+            self.story_flags.insert(flag.to_string());
+        } else {
+            self.story_flags.remove(flag);
+        }
+        Ok(())
+    }
+
+    pub fn validate_model(&self, model: &ProgressionModel) -> Result<(), EngineError> {
+        match model {
+            ProgressionModel::Xp | ProgressionModel::Classless => Ok(()),
+            ProgressionModel::SkillUse {
+                skill_id,
+                uses_per_point,
+            } if !skill_id.trim().is_empty() && *uses_per_point > 0 => Ok(()),
+            ProgressionModel::Milestone { milestone_id, .. } if !milestone_id.trim().is_empty() => {
+                Ok(())
+            }
+            ProgressionModel::Class {
+                class_id,
+                max_level,
+            } if !class_id.trim().is_empty() && *max_level > 0 => Ok(()),
+            ProgressionModel::Multiclass {
+                class_caps,
+                max_classes,
+            } if *max_classes > 0
+                && !class_caps.is_empty()
+                && class_caps.values().all(|cap| *cap > 0) =>
+            {
+                Ok(())
+            }
+            _ => Err(EngineError::validation(
+                "PROGRESSION_MODEL_INVALID",
+                "progression model configuration is invalid",
+            )),
+        }
+    }
+
+    pub fn can_unlock(&self, gate: &ProgressionGate) -> bool {
+        gate.is_met(self)
+    }
+
+    /// Applies a non-XP progression signal under the selected progression model.
+    pub fn apply_signal(
+        &mut self,
+        model: &ProgressionModel,
+        signal: ProgressionSignal,
+    ) -> Result<u32, EngineError> {
+        self.validate_model(model)?;
+        match (model, signal) {
+            (
+                ProgressionModel::SkillUse {
+                    skill_id,
+                    uses_per_point,
+                },
+                ProgressionSignal::SkillUse {
+                    skill_id: used,
+                    amount,
+                },
+            ) if skill_id == &used => self.record_skill_use(&used, amount, *uses_per_point),
+            (
+                ProgressionModel::Milestone {
+                    milestone_id,
+                    skill_points,
+                },
+                ProgressionSignal::Milestone {
+                    milestone_id: reached,
+                },
+            ) if milestone_id == &reached => {
+                Ok(if self.award_milestone(&reached, *skill_points)? {
+                    1
+                } else {
+                    0
+                })
+            }
+            (
+                ProgressionModel::Class {
+                    class_id,
+                    max_level,
+                },
+                ProgressionSignal::ClassLevel {
+                    class_id: selected,
+                    level,
+                },
+            ) if class_id == &selected => {
+                self.set_class_level(&selected, level, *max_level)?;
+                Ok(level)
+            }
+            (
+                ProgressionModel::Multiclass {
+                    class_caps,
+                    max_classes,
+                },
+                ProgressionSignal::ClassLevel { class_id, level },
+            ) => {
+                let cap = class_caps.get(&class_id).ok_or_else(|| {
+                    EngineError::validation(
+                        "PROGRESSION_CLASS_UNKNOWN",
+                        format!("class {class_id} is not allowed by this multiclass model"),
+                    )
+                })?;
+                if !self.classes.contains_key(&class_id) && self.classes.len() >= *max_classes {
+                    return Err(EngineError::validation(
+                        "PROGRESSION_MULTICLASS_LIMIT",
+                        "maximum number of classes has been reached",
+                    ));
+                }
+                self.set_class_level(&class_id, level, *cap)?;
+                Ok(level)
+            }
+            (ProgressionModel::Classless, ProgressionSignal::SkillUse { skill_id, amount }) => {
+                self.record_skill_use(&skill_id, amount, 1)
+            }
+            (ProgressionModel::Xp, _) => Err(EngineError::validation(
+                "PROGRESSION_SIGNAL_UNSUPPORTED",
+                "XP progression advances through award_xp",
+            )),
+            _ => Err(EngineError::validation(
+                "PROGRESSION_SIGNAL_MISMATCH",
+                "signal does not match the configured progression model",
+            )),
+        }
     }
 
     pub fn award_xp(
@@ -139,6 +458,23 @@ impl Progression {
     }
 
     pub fn unlock_perk(&mut self, tree: &SkillTree, perk_id: &str) -> Result<(), EngineError> {
+        self.unlock_perk_gated(tree, perk_id, &ProgressionGate::default())
+    }
+
+    pub fn unlock_perk_gated(
+        &mut self,
+        tree: &SkillTree,
+        perk_id: &str,
+        gate: &ProgressionGate,
+    ) -> Result<(), EngineError> {
+        if !gate.is_met(self) {
+            return Err(EngineError::validation(
+                "PERK_PROGRESSION_GATE_UNMET",
+                format!(
+                    "perk {perk_id} has unmet level, class, reputation, story or milestone requirements"
+                ),
+            ));
+        }
         let node = tree.nodes.get(perk_id).ok_or_else(|| {
             EngineError::validation("PERK_UNKNOWN", format!("perk {perk_id} is not defined"))
         })?;
@@ -166,6 +502,44 @@ impl Progression {
         self.unlocked_perks.insert(perk_id.to_string());
         Ok(())
     }
+}
+
+/// Optional progression package registrations for event driven progression.
+pub struct ProgressionModule;
+
+impl ProgressionModule {
+    pub fn descriptor(model: ProgressionModel) -> ModuleDescriptor {
+        ModuleDescriptor::new("openrpg-progression", "0.1.0")
+            .on_register(move |registrar| register_progression_module(registrar, model.clone()))
+    }
+}
+
+pub fn register_progression_module(
+    registrar: &mut ModuleRegistrar<'_>,
+    model: ProgressionModel,
+) -> Result<(), EngineError> {
+    registrar
+        .commands_mut()
+        .register("progression:signal", move |context, command| {
+            let value = command
+                .payload()
+                .get("signal")
+                .cloned()
+                .unwrap_or_else(|| command.payload().clone());
+            let signal: ProgressionSignal = serde_json::from_value(value).map_err(|error| {
+                EngineError::validation("PROGRESSION_SIGNAL_INVALID", error.to_string())
+            })?;
+            context.apply_progression_signal(&model, signal)?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .queries_mut()
+        .register("progression:state", |context, _| {
+            serde_json::to_value(context.progression()).map_err(|error| {
+                EngineError::internal("PROGRESSION_STATE_SERIALIZE_FAILED", error.to_string())
+            })
+        })?;
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -324,5 +698,117 @@ mod tests {
                 .code(),
             "SKILL_TREE_PREREQUISITE_UNKNOWN"
         );
+    }
+
+    #[test]
+    fn skill_use_milestones_classes_and_story_reputation_gates_work() {
+        let mut progression = Progression::new();
+        let skill_model = ProgressionModel::SkillUse {
+            skill_id: "sword".into(),
+            uses_per_point: 3,
+        };
+        assert_eq!(
+            progression
+                .apply_signal(
+                    &skill_model,
+                    ProgressionSignal::SkillUse {
+                        skill_id: "sword".into(),
+                        amount: 5
+                    }
+                )
+                .unwrap(),
+            1
+        );
+        let milestone_model = ProgressionModel::Milestone {
+            milestone_id: "dragon".into(),
+            skill_points: 2,
+        };
+        assert_eq!(
+            progression
+                .apply_signal(
+                    &milestone_model,
+                    ProgressionSignal::Milestone {
+                        milestone_id: "dragon".into()
+                    }
+                )
+                .unwrap(),
+            1
+        );
+        progression.set_reputation("guild", 50).unwrap();
+        progression.set_story_flag("crown_restored", true).unwrap();
+        let gate = ProgressionGate {
+            minimum_level: 0,
+            minimum_reputation: BTreeMap::from([("guild".into(), 50)]),
+            required_story_flags: BTreeSet::from(["crown_restored".into()]),
+            required_milestones: BTreeSet::from(["dragon".into()]),
+            ..Default::default()
+        };
+        assert!(progression.can_unlock(&gate));
+        let gated_tree = SkillTree::new([SkillNode::new("guild_oath", 0)]).unwrap();
+        progression
+            .unlock_perk_gated(&gated_tree, "guild_oath", &gate)
+            .unwrap();
+
+        let multiclass = ProgressionModel::Multiclass {
+            class_caps: BTreeMap::from([("fighter".into(), 10), ("mage".into(), 8)]),
+            max_classes: 2,
+        };
+        progression
+            .apply_signal(
+                &multiclass,
+                ProgressionSignal::ClassLevel {
+                    class_id: "fighter".into(),
+                    level: 4,
+                },
+            )
+            .unwrap();
+        progression
+            .apply_signal(
+                &multiclass,
+                ProgressionSignal::ClassLevel {
+                    class_id: "mage".into(),
+                    level: 2,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            progression
+                .apply_signal(
+                    &multiclass,
+                    ProgressionSignal::ClassLevel {
+                        class_id: "thief".into(),
+                        level: 1
+                    }
+                )
+                .unwrap_err()
+                .code(),
+            "PROGRESSION_CLASS_UNKNOWN"
+        );
+        assert_eq!(progression.classes().len(), 2);
+
+        let single_class = ProgressionModel::Class {
+            class_id: "ranger".into(),
+            max_level: 5,
+        };
+        progression
+            .apply_signal(
+                &single_class,
+                ProgressionSignal::ClassLevel {
+                    class_id: "ranger".into(),
+                    level: 3,
+                },
+            )
+            .unwrap();
+        let classless = ProgressionModel::Classless;
+        progression
+            .apply_signal(
+                &classless,
+                ProgressionSignal::SkillUse {
+                    skill_id: "alchemy".into(),
+                    amount: 2,
+                },
+            )
+            .unwrap();
+        assert_eq!(progression.skill_use().get("alchemy"), Some(&2));
     }
 }

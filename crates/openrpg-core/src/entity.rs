@@ -63,6 +63,10 @@ impl Entity {
         self.components.get(id)
     }
 
+    pub(crate) fn components(&self) -> &BTreeMap<String, Value> {
+        &self.components
+    }
+
     pub fn tags(&self) -> &[String] {
         &self.tags
     }
@@ -125,6 +129,28 @@ impl EntityRegistry {
 
     pub(crate) fn contains(&self, id: &EntityId) -> bool {
         self.entities.contains_key(id)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Entity> {
+        self.entities.values()
+    }
+
+    pub(crate) fn validate_components(
+        &self,
+        schemas: &ComponentRegistry,
+    ) -> Result<(), EngineError> {
+        for entity in self.entities.values() {
+            if entity.id.as_str().trim().is_empty() {
+                return Err(EngineError::validation(
+                    "SAVE_ENTITY_ID_INVALID",
+                    "snapshot contains an empty entity ID",
+                ));
+            }
+            for (component_id, value) in entity.components() {
+                schemas.validate(component_id, value)?;
+            }
+        }
+        Ok(())
     }
 }
 

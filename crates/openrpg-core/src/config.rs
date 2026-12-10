@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{content::ContentFormat, engine::EngineError};
+use crate::{
+    combat::{AtbSettings, CombatFormat, CombatMode, CombatModeConfig},
+    content::ContentFormat,
+    engine::EngineError,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -30,6 +34,7 @@ impl BootstrapConfig {
         }
     }
     pub fn validate(&self) -> Result<(), EngineError> {
+        self.combat.mode_config().validate()?;
         if self.engine.tick_rate_ms == 0 {
             return Err(EngineError::validation(
                 "CONFIG_TICK_RATE_INVALID",
@@ -40,6 +45,24 @@ impl BootstrapConfig {
             return Err(EngineError::validation(
                 "CONFIG_CONTENT_FORMATS_EMPTY",
                 "content.formats must contain at least one format",
+            ));
+        }
+        if self.content.root.trim().is_empty() {
+            return Err(EngineError::validation(
+                "CONFIG_CONTENT_ROOT_EMPTY",
+                "content.root cannot be empty",
+            ));
+        }
+        if self.localization.default_locale.trim().is_empty()
+            || self
+                .localization
+                .default_locale
+                .chars()
+                .any(char::is_whitespace)
+        {
+            return Err(EngineError::validation(
+                "CONFIG_LOCALE_INVALID",
+                "localization.default_locale must be a non-empty locale identifier without whitespace",
             ));
         }
         Ok(())
@@ -75,12 +98,26 @@ impl Default for EngineSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CombatSettings {
-    pub mode: String,
+    pub mode: CombatMode,
+    pub format: CombatFormat,
+    pub atb: AtbSettings,
 }
 impl Default for CombatSettings {
     fn default() -> Self {
         Self {
-            mode: "turn_based".into(),
+            mode: CombatMode::TurnBased,
+            format: CombatFormat::Party,
+            atb: AtbSettings::default(),
+        }
+    }
+}
+
+impl CombatSettings {
+    pub fn mode_config(&self) -> CombatModeConfig {
+        CombatModeConfig {
+            mode: self.mode,
+            format: self.format,
+            atb: self.atb,
         }
     }
 }
@@ -153,7 +190,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.engine.tick_rate_ms, 20);
-        assert_eq!(config.combat.mode, "turn_based");
+        assert_eq!(config.combat.mode, CombatMode::TurnBased);
         assert_eq!(config.content.formats, vec![ContentFormatName::Json]);
         config.validate().unwrap();
     }
@@ -162,5 +199,34 @@ mod tests {
         let mut c = BootstrapConfig::default();
         c.engine.tick_rate_ms = 0;
         assert_eq!(c.validate().unwrap_err().code(), "CONFIG_TICK_RATE_INVALID");
+    }
+
+    #[test]
+    fn rejects_empty_content_root_and_invalid_default_locale() {
+        let mut config = BootstrapConfig::default();
+        config.content.root = "  ".into();
+        assert_eq!(
+            config.validate().unwrap_err().code(),
+            "CONFIG_CONTENT_ROOT_EMPTY"
+        );
+
+        config.content.root = "data/".into();
+        config.localization.default_locale = "en US".into();
+        assert_eq!(
+            config.validate().unwrap_err().code(),
+            "CONFIG_LOCALE_INVALID"
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_combat_modes_and_invalid_atb_settings() {
+        assert!(BootstrapConfig::from_toml("[combat]\nmode='future_mode'\n").is_err());
+        let mut config = BootstrapConfig::default();
+        config.combat.mode = CombatMode::ActiveTimeBattle;
+        config.combat.atb.ready_threshold = 0;
+        assert_eq!(
+            config.validate().unwrap_err().code(),
+            "COMBAT_ATB_CONFIG_INVALID"
+        );
     }
 }

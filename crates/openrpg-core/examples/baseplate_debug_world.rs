@@ -1,12 +1,16 @@
 use openrpg_core::{
-    Command, CommandOutcome, CommandResult, ComponentSchema, EngineConfig, EntityId, Equipment,
-    EquipmentDefinition, Inventory, ModuleDescriptor, OpenRpgCore, ResourcePool, StatBlock,
+    Command, CommandOutcome, CommandResult, EngineConfig, EntityId, Equipment, EquipmentDefinition,
+    Inventory, ModuleDescriptor, OpenRpgCore, ResourcePool, StatBlock,
 };
 use serde_json::json;
 
 fn create_engine() -> OpenRpgCore {
     let mut engine = OpenRpgCore::new(EngineConfig::default().with_seed(7));
-    engine.register_module(ModuleDescriptor::new("openrpg-core", "0.1.0"));
+    engine
+        .register_module(ModuleDescriptor::new("openrpg-core", "0.1.0"))
+        .unwrap();
+    register_frontend_command(&mut engine);
+    load_content(&mut engine);
     engine.boot().expect("core module should boot");
     engine
 }
@@ -43,22 +47,6 @@ fn load_content(engine: &mut OpenRpgCore) {
 }
 
 fn create_hero(engine: &mut OpenRpgCore) -> EntityId {
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:identity"));
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:stats"));
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:resources"));
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:inventory"));
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:equipment"));
-
     engine
         .entities_mut()
         .create_with_component(
@@ -138,10 +126,11 @@ fn register_frontend_command(engine: &mut OpenRpgCore) {
             let value = command.payload()["value"].clone();
 
             ctx.set_world_value(key, value.clone());
-            ctx.emit("world.flagSet", json!({ "key": key, "value": value }));
+            ctx.emit("world.flagSet", json!({ "key": key, "value": value }))?;
 
             Ok(CommandOutcome)
-        });
+        })
+        .unwrap();
 }
 
 fn send_frontend_command(engine: &mut OpenRpgCore) {
@@ -156,10 +145,8 @@ fn send_frontend_command(engine: &mut OpenRpgCore) {
 
 fn main() {
     let mut engine = create_engine();
-    load_content(&mut engine);
     let hero_id = create_hero(&mut engine);
     attach_mechanics(&mut engine, &hero_id);
-    register_frontend_command(&mut engine);
     send_frontend_command(&mut engine);
 
     let entities = engine.entities();
@@ -176,7 +163,7 @@ fn main() {
         serde_json::from_value(hero.component("core:equipment").unwrap().clone())
             .expect("equipment");
 
-    let frame = engine.tick(16);
+    let frame = engine.tick(16).unwrap();
     println!("tick: {}", frame.tick());
     println!("events for frontend: {}", frame.events().len());
     println!("patches for frontend: {}", frame.patches().len());

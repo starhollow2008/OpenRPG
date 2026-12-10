@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::engine::EngineError;
+use crate::{factions::FactionState, rng::DeterministicRng};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DialogueGraph {
@@ -67,6 +68,47 @@ pub enum DialogueCondition {
     HistoryContains {
         entry_id: String,
     },
+    SkillCheck {
+        check_id: String,
+        expected_success: bool,
+    },
+}
+
+/// A deterministic skill check result suitable for command traces and saves.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DialogueSkillCheckResult {
+    pub skill_id: String,
+    pub modifier: i32,
+    pub difficulty: i32,
+    pub roll: u32,
+    pub total: i64,
+    pub success: bool,
+}
+
+/// Resolves a d20 skill check using the engine's seeded random stream.
+pub fn resolve_skill_check(
+    skill_id: impl Into<String>,
+    modifier: i32,
+    difficulty: i32,
+    rng: &mut DeterministicRng,
+) -> Result<DialogueSkillCheckResult, EngineError> {
+    let skill_id = skill_id.into();
+    if skill_id.trim().is_empty() {
+        return Err(dialogue_error(
+            "DIALOGUE_SKILL_ID_EMPTY",
+            "skill id cannot be empty",
+        ));
+    }
+    let roll = rng.range_u32(1..=20);
+    let total = i64::from(roll) + i64::from(modifier);
+    Ok(DialogueSkillCheckResult {
+        skill_id,
+        modifier,
+        difficulty,
+        roll,
+        total,
+        success: total >= i64::from(difficulty),
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -105,6 +147,21 @@ pub struct DialogueContext {
     pub quest_states: BTreeMap<String, String>,
     #[serde(default)]
     pub history: BTreeSet<String>,
+    #[serde(default)]
+    pub skill_checks: BTreeMap<String, DialogueSkillCheckResult>,
+}
+
+impl DialogueContext {
+    /// Copies the selected entity's registered faction reputations into this
+    /// evaluation snapshot so dialogue and faction rules share one source.
+    pub fn with_faction_state(mut self, factions: &FactionState, entity_id: &str) -> Self {
+        for faction in factions.factions() {
+            if let Some(reputation) = factions.reputation(entity_id, &faction.id) {
+                self.reputations.insert(faction.id.clone(), reputation);
+            }
+        }
+        self
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -410,6 +467,13 @@ impl DialogueCondition {
                 context.quest_states.get(quest_id) == Some(state)
             }
             Self::HistoryContains { entry_id } => context.history.contains(entry_id),
+            Self::SkillCheck {
+                check_id,
+                expected_success,
+            } => context
+                .skill_checks
+                .get(check_id)
+                .is_some_and(|result| result.success == *expected_success),
         }
     }
 }
@@ -585,6 +649,44 @@ mod tests {
             ..Default::default()
         };
         assert!(condition.evaluate(&context));
+    }
+
+    #[test]
+    fn skill_checks_are_seeded_and_available_as_dialogue_conditions() {
+        let mut first_rng = DeterministicRng::seeded(77);
+        let mut second_rng = DeterministicRng::seeded(77);
+        let first = resolve_skill_check("game:persuasion", 3, 12, &mut first_rng).unwrap();
+        let second = resolve_skill_check("game:persuasion", 3, 12, &mut second_rng).unwrap();
+        assert_eq!(first, second);
+        assert!((1..=20).contains(&first.roll));
+        assert_eq!(first.total, i64::from(first.roll) + 3);
+
+        let condition = DialogueCondition::SkillCheck {
+            check_id: "persuade_guard".into(),
+            expected_success: first.success,
+        };
+        let context = DialogueContext {
+            skill_checks: BTreeMap::from([("persuade_guard".into(), first)]),
+            ..Default::default()
+        };
+        assert!(condition.evaluate(&context));
+    }
+
+    #[test]
+    fn dialogue_context_can_snapshot_entity_faction_reputation() {
+        let mut factions = FactionState::default();
+        factions
+            .register(crate::factions::FactionDefinition {
+                id: "guild".into(),
+                name_key: "guild.name".into(),
+                reputation_min: -100,
+                reputation_max: 100,
+                thresholds: Vec::new(),
+            })
+            .unwrap();
+        factions.set_reputation("hero", "guild", 45).unwrap();
+        let context = DialogueContext::default().with_faction_state(&factions, "hero");
+        assert_eq!(context.reputations.get("guild"), Some(&45));
     }
 
     #[test]

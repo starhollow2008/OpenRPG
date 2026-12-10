@@ -1,17 +1,18 @@
 //! Deterministic registries for trusted hooks, replacement resolvers, and command middleware.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 
 use crate::command::Command;
 use crate::engine::EngineError;
 
-type HookFn = Box<dyn Fn(&Value) -> Result<(), EngineError> + Send + Sync>;
-type ResolverFn = Box<dyn Fn(&Value) -> Result<Value, EngineError> + Send + Sync>;
+type HookFn = Arc<dyn Fn(&Value) -> Result<(), EngineError> + Send + Sync>;
+type ResolverFn = Arc<dyn Fn(&Value) -> Result<Value, EngineError> + Send + Sync>;
 type Next<'a> = dyn FnMut(&Command) -> Result<Value, EngineError> + 'a;
 type MiddlewareFn =
-    Box<dyn for<'a> Fn(&Command, &mut Next<'a>) -> Result<Value, EngineError> + Send + Sync>;
+    Arc<dyn for<'a> Fn(&Command, &mut Next<'a>) -> Result<Value, EngineError> + Send + Sync>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HookTrace {
@@ -32,6 +33,7 @@ impl HookTrace {
     }
 }
 
+#[derive(Clone)]
 struct HookEntry {
     id: String,
     priority: i32,
@@ -39,15 +41,20 @@ struct HookEntry {
     callback: HookFn,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct HookRegistry {
     hooks: BTreeMap<String, Vec<HookEntry>>,
     next_order: u64,
+    frozen: bool,
 }
 
 impl HookRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn freeze(&mut self) {
+        self.frozen = true;
     }
 
     pub fn register<F>(
@@ -62,6 +69,12 @@ impl HookRegistry {
     {
         let event = event.into();
         let id = id.into();
+        if self.frozen {
+            return Err(extension_error(
+                "REGISTRY_FROZEN",
+                "hooks cannot be registered after engine boot",
+            ));
+        }
         validate_registration(&event, &id)?;
         let entries = self.hooks.entry(event).or_default();
         if entries.iter().any(|entry| entry.id == id) {
@@ -74,7 +87,7 @@ impl HookRegistry {
             id,
             priority,
             order: self.next_order,
-            callback: Box::new(callback),
+            callback: Arc::new(callback),
         });
         self.next_order += 1;
         entries.sort_by(|a, b| {
@@ -123,6 +136,7 @@ impl ResolverResult {
     }
 }
 
+#[derive(Clone)]
 struct ResolverEntry {
     id: String,
     priority: i32,
@@ -130,15 +144,20 @@ struct ResolverEntry {
     callback: ResolverFn,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ResolverRegistry {
     resolvers: BTreeMap<String, Vec<ResolverEntry>>,
     next_order: u64,
+    frozen: bool,
 }
 
 impl ResolverRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn freeze(&mut self) {
+        self.frozen = true;
     }
 
     pub fn register<F>(
@@ -153,6 +172,12 @@ impl ResolverRegistry {
     {
         let resolver = resolver.into();
         let id = id.into();
+        if self.frozen {
+            return Err(extension_error(
+                "REGISTRY_FROZEN",
+                "resolvers cannot be registered after engine boot",
+            ));
+        }
         validate_registration(&resolver, &id)?;
         let entries = self.resolvers.entry(resolver.clone()).or_default();
         if entries.iter().any(|entry| entry.id == id) {
@@ -165,7 +190,7 @@ impl ResolverRegistry {
             id,
             priority,
             order: self.next_order,
-            callback: Box::new(callback),
+            callback: Arc::new(callback),
         });
         self.next_order += 1;
         entries.sort_by(|a, b| {
@@ -202,22 +227,28 @@ impl ResolverRegistry {
     }
 }
 
+#[derive(Clone)]
 struct MiddlewareEntry {
     id: String,
     order: u64,
     callback: MiddlewareFn,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct MiddlewareRegistry {
     entries: Vec<MiddlewareEntry>,
     ids: BTreeSet<String>,
     next_order: u64,
+    frozen: bool,
 }
 
 impl MiddlewareRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn freeze(&mut self) {
+        self.frozen = true;
     }
 
     /// Adds a wrapper. Middleware runs in registration order and calls `next` to continue.
@@ -229,6 +260,12 @@ impl MiddlewareRegistry {
             + 'static,
     {
         let id = id.into();
+        if self.frozen {
+            return Err(extension_error(
+                "REGISTRY_FROZEN",
+                "middleware cannot be registered after engine boot",
+            ));
+        }
         validate_registration("middleware", &id)?;
         if !self.ids.insert(id.clone()) {
             return Err(extension_error(
@@ -239,18 +276,44 @@ impl MiddlewareRegistry {
         self.entries.push(MiddlewareEntry {
             id,
             order: self.next_order,
-            callback: Box::new(callback),
+            callback: Arc::new(callback),
         });
         self.next_order += 1;
         self.entries.sort_by_key(|entry| entry.order);
         Ok(())
     }
 
-    pub fn execute<F>(&self, command: &Command, mut terminal: F) -> Result<Value, EngineError>
+    pub fn execute<F>(&self, command: &Command, terminal: F) -> Result<Value, EngineError>
     where
         F: FnMut(&Command) -> Result<Value, EngineError>,
     {
-        self.dispatch(0, command, &mut terminal)
+        self.execute_with_trace(command, terminal)
+            .map(|(value, _)| value)
+    }
+
+    pub fn execute_with_trace<F>(
+        &self,
+        command: &Command,
+        terminal: F,
+    ) -> Result<(Value, Vec<String>), EngineError>
+    where
+        F: FnMut(&Command) -> Result<Value, EngineError>,
+    {
+        let mut trace = Vec::new();
+        let value = self.execute_traced(command, terminal, &mut trace)?;
+        Ok((value, trace))
+    }
+
+    pub fn execute_traced<F>(
+        &self,
+        command: &Command,
+        mut terminal: F,
+        trace: &mut Vec<String>,
+    ) -> Result<Value, EngineError>
+    where
+        F: FnMut(&Command) -> Result<Value, EngineError>,
+    {
+        self.dispatch(0, command, &mut terminal, trace)
     }
 
     pub fn registered(&self) -> Vec<&str> {
@@ -262,12 +325,14 @@ impl MiddlewareRegistry {
         index: usize,
         command: &Command,
         terminal: &mut Next<'_>,
+        trace: &mut Vec<String>,
     ) -> Result<Value, EngineError> {
         let Some(entry) = self.entries.get(index) else {
             return terminal(command);
         };
+        trace.push(entry.id.clone());
         (entry.callback)(command, &mut |next_command| {
-            self.dispatch(index + 1, next_command, terminal)
+            self.dispatch(index + 1, next_command, terminal, trace)
         })
     }
 }

@@ -139,6 +139,45 @@ impl EncounterDefinition {
         self.rewards.push(reward_id);
         Ok(self)
     }
+    /// Validates definition-level references before any random state is consumed.
+    pub fn validate(&self) -> Result<(), EngineError> {
+        NamespacedId::parse(&self.id)?;
+        let mut group_ids = std::collections::BTreeSet::new();
+        for group in &self.spawn_groups {
+            NamespacedId::parse(&group.id)?;
+            NamespacedId::parse(&group.entity_id)?;
+            if group.min_count == 0
+                || group.min_count > group.max_count
+                || !group_ids.insert(&group.id)
+            {
+                return Err(invalid(
+                    "ENCOUNTER_SPAWN_GROUP_INVALID",
+                    format!(
+                        "encounter {} has an invalid or duplicate spawn group {}",
+                        self.id, group.id
+                    ),
+                ));
+            }
+        }
+        let mut flags = std::collections::BTreeSet::new();
+        if self
+            .required_flags
+            .iter()
+            .any(|flag| flag.trim().is_empty() || !flags.insert(flag))
+        {
+            return Err(invalid(
+                "ENCOUNTER_REQUIRED_FLAG_INVALID",
+                format!(
+                    "encounter {} has an empty or duplicate required flag",
+                    self.id
+                ),
+            ));
+        }
+        for reward in &self.rewards {
+            NamespacedId::parse(reward)?;
+        }
+        Ok(())
+    }
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -197,6 +236,7 @@ impl EncounterState {
         party_size: u32,
         rng: &mut DeterministicRng,
     ) -> Result<Self, EngineError> {
+        definition.validate()?;
         if party_size == 0 {
             return Err(invalid(
                 "ENCOUNTER_PARTY_SIZE_INVALID",
@@ -316,5 +356,26 @@ mod tests {
         let required = vec!["gate_open".into(), "boss_awake".into()];
         let flags = BTreeMap::from([("gate_open".into(), true), ("boss_awake".into(), false)]);
         assert!(!conditions_met(&required, &flags));
+    }
+
+    #[test]
+    fn invalid_duplicate_spawn_groups_fail_before_rng_is_consumed() {
+        let definition = EncounterDefinition::new("game:forest", EncounterType::Combat)
+            .unwrap()
+            .with_spawn_group(SpawnGroup::new("game:wolves", "game:wolf", 1, 2).unwrap())
+            .with_spawn_group(SpawnGroup::new("game:wolves", "game:dire_wolf", 1, 1).unwrap());
+        let mut rng = DeterministicRng::seeded(42);
+        let initial_state = rng.state();
+        assert_eq!(
+            definition.validate().unwrap_err().code(),
+            "ENCOUNTER_SPAWN_GROUP_INVALID"
+        );
+        assert_eq!(
+            EncounterState::start(&definition, 1, &mut rng)
+                .unwrap_err()
+                .code(),
+            "ENCOUNTER_SPAWN_GROUP_INVALID"
+        );
+        assert_eq!(rng.state(), initial_state);
     }
 }

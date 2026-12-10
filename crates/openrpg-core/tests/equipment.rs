@@ -1,5 +1,5 @@
 use openrpg_core::{
-    ComponentSchema, EngineConfig, EntityId, Equipment, EquipmentDefinition, OpenRpgCore, StatBlock,
+    EngineConfig, EntityId, Equipment, EquipmentDefinition, OpenRpgCore, StatBlock,
 };
 
 #[test]
@@ -59,10 +59,6 @@ fn equipment_components_attach_to_entities() {
     equipment.equip(&sword, "main_hand").expect("sword equips");
 
     let mut engine = OpenRpgCore::new(EngineConfig::default());
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:equipment"));
-
     let hero_id = engine
         .entities_mut()
         .create_with_component(

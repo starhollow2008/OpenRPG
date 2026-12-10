@@ -105,12 +105,105 @@ fn matches_type(value: &Value, expected: ComponentValueType) -> bool {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ComponentRegistry {
     schemas: BTreeMap<String, ComponentSchema>,
+    frozen: bool,
 }
 
 impl ComponentRegistry {
+    pub(crate) fn with_builtins() -> Self {
+        let mut registry = Self::default();
+        let schemas = [
+            ComponentSchema::new("core:identity")
+                .field("name", ComponentValueType::String)
+                .field("name_key", ComponentValueType::String)
+                .field("description_key", ComponentValueType::String)
+                .field("kind", ComponentValueType::String),
+            ComponentSchema::new("core:stats").field("stats", ComponentValueType::Object),
+            ComponentSchema::new("core:health")
+                .field("current", ComponentValueType::Number)
+                .field("maximum", ComponentValueType::Number)
+                .field("alive", ComponentValueType::Boolean),
+            ComponentSchema::new("core:resources").field("resources", ComponentValueType::Object),
+            ComponentSchema::new("core:inventory")
+                .field("stacks", ComponentValueType::Object)
+                .field("instances", ComponentValueType::Object)
+                .field("containers", ComponentValueType::Object)
+                .field("limits", ComponentValueType::Object)
+                .field("owner", ComponentValueType::String)
+                .field("used_weight", ComponentValueType::Number)
+                .field("used_volume", ComponentValueType::Number),
+            ComponentSchema::new("core:equipment")
+                .field("slots", ComponentValueType::Array)
+                .field("equipped", ComponentValueType::Object)
+                .field("slot_groups", ComponentValueType::Object)
+                .field("durability", ComponentValueType::Object),
+            ComponentSchema::new("core:abilities")
+                .field("known", ComponentValueType::Array)
+                .field("cooldowns", ComponentValueType::Object)
+                .field("charges", ComponentValueType::Object),
+            ComponentSchema::new("core:status_effects")
+                .field("active", ComponentValueType::Object)
+                .field("immunities", ComponentValueType::Array)
+                .field("status_resistance", ComponentValueType::Object)
+                .field("tag_resistance", ComponentValueType::Object),
+            ComponentSchema::new("core:progression")
+                .field("level", ComponentValueType::Integer)
+                .field("xp", ComponentValueType::Integer)
+                .field("skill_points", ComponentValueType::Integer)
+                .field("classes", ComponentValueType::Object)
+                .field("reputation", ComponentValueType::Object)
+                .field("milestones", ComponentValueType::Array)
+                .field("story_flags", ComponentValueType::Array)
+                .field("skill_uses", ComponentValueType::Object),
+            ComponentSchema::new("core:faction")
+                .field("definitions", ComponentValueType::Object)
+                .field("reputation", ComponentValueType::Object)
+                .field("memberships", ComponentValueType::Object)
+                .field("relations", ComponentValueType::Object),
+            ComponentSchema::new("core:dialogue_state")
+                .field("session_id", ComponentValueType::String)
+                .field("graph_id", ComponentValueType::String)
+                .field("node_id", ComponentValueType::String)
+                .field("history", ComponentValueType::Array)
+                .field("finished", ComponentValueType::Boolean)
+                .field("skill_checks", ComponentValueType::Object),
+            ComponentSchema::new("core:quest_log")
+                .field("definitions", ComponentValueType::Object)
+                .field("states", ComponentValueType::Object),
+            ComponentSchema::new("core:position")
+                .field("region_id", ComponentValueType::String)
+                .field("x", ComponentValueType::Number)
+                .field("y", ComponentValueType::Number)
+                .field("grid", ComponentValueType::Object),
+            ComponentSchema::new("core:ai_behavior")
+                .field("behavior_id", ComponentValueType::String)
+                .field("state", ComponentValueType::Object)
+                .field("target_id", ComponentValueType::String),
+            ComponentSchema::new("core:vendor")
+                .field("vendor_id", ComponentValueType::String)
+                .field("name_key", ComponentValueType::String)
+                .field("currency_id", ComponentValueType::String)
+                .field("stock", ComponentValueType::Object)
+                .field("buy_prices", ComponentValueType::Object)
+                .field("sell_prices", ComponentValueType::Object)
+                .field("restock", ComponentValueType::Object),
+        ];
+        for schema in schemas {
+            // These are extensible data contracts. Optional packages own behavior
+            // and may add fields without changing the mandatory core schema.
+            registry
+                .schemas
+                .insert(schema.id.clone(), schema.allow_additional_properties(true));
+        }
+        registry
+    }
+
+    pub(crate) fn freeze(&mut self) {
+        self.frozen = true;
+    }
+
     pub(crate) fn validate(&self, id: &str, value: &Value) -> Result<(), EngineError> {
         self.schemas
             .get(id)
@@ -129,8 +222,27 @@ pub struct ComponentRegistryMut<'a> {
 }
 
 impl ComponentRegistryMut<'_> {
-    pub fn define(&mut self, schema: ComponentSchema) {
+    pub fn define(&mut self, schema: ComponentSchema) -> Result<(), EngineError> {
+        if self.registry.frozen {
+            return Err(EngineError::forbidden(
+                "REGISTRY_FROZEN",
+                "component schemas cannot be registered after engine boot",
+            ));
+        }
+        if schema.id.trim().is_empty() {
+            return Err(EngineError::validation(
+                "COMPONENT_SCHEMA_ID_INVALID",
+                "component schema IDs cannot be empty",
+            ));
+        }
+        if self.registry.schemas.contains_key(&schema.id) {
+            return Err(EngineError::validation(
+                "COMPONENT_SCHEMA_DUPLICATE",
+                format!("component schema {} is already registered", schema.id),
+            ));
+        }
         self.registry.schemas.insert(schema.id.clone(), schema);
+        Ok(())
     }
 }
 
@@ -163,6 +275,70 @@ mod tests {
                 .unwrap_err()
                 .code(),
             "COMPONENT_FIELD_UNKNOWN"
+        );
+    }
+
+    #[test]
+    fn component_registry_rejects_duplicate_and_frozen_registration() {
+        let mut registry = ComponentRegistry::with_builtins();
+        let mut registration = ComponentRegistryMut {
+            registry: &mut registry,
+        };
+        assert_eq!(
+            registration
+                .define(ComponentSchema::new("core:identity"))
+                .unwrap_err()
+                .code(),
+            "COMPONENT_SCHEMA_DUPLICATE"
+        );
+        registry.freeze();
+        let mut registration = ComponentRegistryMut {
+            registry: &mut registry,
+        };
+        assert_eq!(
+            registration
+                .define(ComponentSchema::new("game:crafting"))
+                .unwrap_err()
+                .code(),
+            "REGISTRY_FROZEN"
+        );
+    }
+
+    #[test]
+    fn built_in_component_families_are_registered() {
+        let registry = ComponentRegistry::with_builtins();
+        for id in [
+            "core:identity",
+            "core:stats",
+            "core:health",
+            "core:resources",
+            "core:inventory",
+            "core:equipment",
+            "core:abilities",
+            "core:status_effects",
+            "core:progression",
+            "core:faction",
+            "core:dialogue_state",
+            "core:quest_log",
+            "core:position",
+            "core:ai_behavior",
+            "core:vendor",
+        ] {
+            registry.validate(id, &serde_json::json!({})).unwrap();
+        }
+        assert_eq!(
+            registry
+                .validate("core:unknown", &serde_json::json!({}))
+                .unwrap_err()
+                .code(),
+            "UNKNOWN_COMPONENT"
+        );
+        assert_eq!(
+            registry
+                .validate("core:health", &serde_json::json!({"current":"full"}))
+                .unwrap_err()
+                .code(),
+            "COMPONENT_FIELD_TYPE_INVALID"
         );
     }
 }

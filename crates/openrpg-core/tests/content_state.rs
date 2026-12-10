@@ -1,6 +1,4 @@
-use openrpg_core::{
-    ComponentSchema, ContentEntry, ContentPack, EngineConfig, EntityId, NamespacedId, OpenRpgCore,
-};
+use openrpg_core::{ContentEntry, ContentPack, EngineConfig, EntityId, NamespacedId, OpenRpgCore};
 use serde_json::json;
 
 #[test]
@@ -183,9 +181,6 @@ fn engine_loads_content_pack_json_directly() {
 fn state_snapshots_restore_entities_world_values_and_tick() {
     let mut engine = OpenRpgCore::new(EngineConfig::default());
     engine
-        .components_mut()
-        .define(ComponentSchema::new("core:identity"));
-    engine
         .entities_mut()
         .create_with_component(
             EntityId::new("entity:hero"),
@@ -194,7 +189,7 @@ fn state_snapshots_restore_entities_world_values_and_tick() {
         )
         .expect("entity should be created");
     engine.set_world_value("tutorial.done", json!(true));
-    engine.tick(16);
+    engine.tick(16).unwrap();
 
     let snapshot = engine.snapshot().expect("state should serialize");
     let mut restored = OpenRpgCore::new(EngineConfig::default());
@@ -226,7 +221,7 @@ fn state_snapshots_roundtrip_through_json() {
         ))
         .expect("content should register");
     engine.set_world_value("tutorial.done", json!(true));
-    engine.tick(16);
+    engine.tick(16).unwrap();
 
     let encoded = serde_json::to_string(&engine.snapshot().expect("snapshot")).expect("json");
     let decoded = serde_json::from_str(&encoded).expect("snapshot json should decode");

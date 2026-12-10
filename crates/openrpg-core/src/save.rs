@@ -11,14 +11,87 @@ use serde_json::Value;
 use crate::engine::EngineError;
 
 pub const SAVE_FORMAT: &str = "openrpg-save";
+const MAX_SAVE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_SAVE_DEPTH: usize = 64;
+const MAX_SAVE_METADATA_ENTRIES: usize = 1_024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "SaveEnvelopeWire")]
 pub struct SaveEnvelope {
     format: String,
     schema_version: u32,
     tick: u64,
     metadata: BTreeMap<String, Value>,
     snapshot: Value,
+}
+
+#[derive(Deserialize)]
+struct SaveEnvelopeWire {
+    format: String,
+    schema_version: u32,
+    tick: u64,
+    #[serde(default)]
+    metadata: BTreeMap<String, Value>,
+    snapshot: Value,
+}
+
+impl TryFrom<SaveEnvelopeWire> for SaveEnvelope {
+    type Error = String;
+
+    fn try_from(wire: SaveEnvelopeWire) -> Result<Self, Self::Error> {
+        if wire.format != SAVE_FORMAT {
+            return Err(format!("expected {SAVE_FORMAT}, found {}", wire.format));
+        }
+        if wire.schema_version == 0 {
+            return Err("save schema versions start at 1".into());
+        }
+        if !wire.snapshot.is_object() {
+            return Err("snapshot payload must be a JSON object".into());
+        }
+        if wire.metadata.len() > MAX_SAVE_METADATA_ENTRIES {
+            return Err(format!(
+                "save metadata exceeds {MAX_SAVE_METADATA_ENTRIES} entries"
+            ));
+        }
+        for key in wire.metadata.keys() {
+            if key.trim().is_empty() {
+                return Err("save metadata keys cannot be empty".into());
+            }
+        }
+        validate_save_depth(&wire.snapshot, 0)?;
+        for value in wire.metadata.values() {
+            validate_save_depth(value, 0)?;
+        }
+        Ok(Self {
+            format: wire.format,
+            schema_version: wire.schema_version,
+            tick: wire.tick,
+            metadata: wire.metadata,
+            snapshot: wire.snapshot,
+        })
+    }
+}
+
+fn validate_save_depth(value: &Value, depth: usize) -> Result<(), String> {
+    if depth > MAX_SAVE_DEPTH {
+        return Err(format!(
+            "save payload exceeds maximum nesting depth {MAX_SAVE_DEPTH}"
+        ));
+    }
+    match value {
+        Value::Array(values) => {
+            for value in values {
+                validate_save_depth(value, depth + 1)?;
+            }
+        }
+        Value::Object(values) => {
+            for value in values.values() {
+                validate_save_depth(value, depth + 1)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 impl SaveEnvelope {
@@ -39,6 +112,14 @@ impl SaveEnvelope {
                 format!("could not serialize snapshot: {error}"),
             )
         })?;
+        if !snapshot.is_object() {
+            return Err(save_error(
+                "SAVE_SNAPSHOT_INVALID",
+                "snapshot payload must be a JSON object",
+            ));
+        }
+        validate_save_depth(&snapshot, 0)
+            .map_err(|message| save_error("SAVE_SNAPSHOT_INVALID", message))?;
         Ok(Self {
             format: SAVE_FORMAT.to_owned(),
             schema_version,
@@ -51,6 +132,42 @@ impl SaveEnvelope {
     pub fn with_metadata(mut self, key: impl Into<String>, value: Value) -> Self {
         self.metadata.insert(key.into(), value);
         self
+    }
+
+    fn validate(&self) -> Result<(), EngineError> {
+        if self.format != SAVE_FORMAT {
+            return Err(save_error(
+                "SAVE_FORMAT_UNSUPPORTED",
+                format!("expected {SAVE_FORMAT}, found {}", self.format),
+            ));
+        }
+        if self.schema_version == 0 {
+            return Err(save_error(
+                "SAVE_SCHEMA_INVALID",
+                "save schema versions start at 1",
+            ));
+        }
+        if !self.snapshot.is_object() {
+            return Err(save_error(
+                "SAVE_SNAPSHOT_INVALID",
+                "snapshot payload must be a JSON object",
+            ));
+        }
+        if self.metadata.len() > MAX_SAVE_METADATA_ENTRIES
+            || self.metadata.keys().any(|key| key.trim().is_empty())
+        {
+            return Err(save_error(
+                "SAVE_METADATA_INVALID",
+                "save metadata must have non-empty keys and stay within the entry limit",
+            ));
+        }
+        validate_save_depth(&self.snapshot, 0)
+            .map_err(|message| save_error("SAVE_SNAPSHOT_INVALID", message))?;
+        for value in self.metadata.values() {
+            validate_save_depth(value, 0)
+                .map_err(|message| save_error("SAVE_METADATA_INVALID", message))?;
+        }
+        Ok(())
     }
 
     pub fn format(&self) -> &str {
@@ -79,36 +196,46 @@ impl SaveEnvelope {
     }
 
     pub fn to_json(&self) -> Result<String, EngineError> {
-        serde_json::to_string(self)
-            .map_err(|error| save_error("SAVE_SERIALIZE_FAILED", error.to_string()))
+        self.validate()?;
+        let encoded = serde_json::to_string(self)
+            .map_err(|error| save_error("SAVE_SERIALIZE_FAILED", error.to_string()))?;
+        if encoded.len() > MAX_SAVE_BYTES {
+            return Err(save_error(
+                "SAVE_SIZE_LIMIT_EXCEEDED",
+                format!("encoded save exceeds {MAX_SAVE_BYTES} bytes"),
+            ));
+        }
+        Ok(encoded)
     }
 
     pub fn from_json(input: &str) -> Result<Self, EngineError> {
-        let envelope: Self = serde_json::from_str(input).map_err(|error| {
+        if input.len() > MAX_SAVE_BYTES {
+            return Err(save_error(
+                "SAVE_SIZE_LIMIT_EXCEEDED",
+                format!(
+                    "save input is {} bytes; limit is {MAX_SAVE_BYTES}",
+                    input.len()
+                ),
+            ));
+        }
+        serde_json::from_str(input).map_err(|error| {
+            let message = error.to_string();
+            let code = if message.contains("expected openrpg-save") {
+                "SAVE_FORMAT_UNSUPPORTED"
+            } else if message.contains("schema versions start") {
+                "SAVE_SCHEMA_INVALID"
+            } else if message.contains("snapshot payload must be a JSON object")
+                || message.contains("nesting depth")
+            {
+                "SAVE_SNAPSHOT_INVALID"
+            } else {
+                "SAVE_PARSE_FAILED"
+            };
             save_error(
-                "SAVE_PARSE_FAILED",
-                format!("save data is not a valid envelope: {error}"),
+                code,
+                format!("save data is not a valid envelope: {message}"),
             )
-        })?;
-        if envelope.format != SAVE_FORMAT {
-            return Err(save_error(
-                "SAVE_FORMAT_UNSUPPORTED",
-                format!("expected {SAVE_FORMAT}, found {}", envelope.format),
-            ));
-        }
-        if envelope.schema_version == 0 {
-            return Err(save_error(
-                "SAVE_SCHEMA_INVALID",
-                "save schema versions start at 1",
-            ));
-        }
-        if !envelope.snapshot.is_object() {
-            return Err(save_error(
-                "SAVE_SNAPSHOT_INVALID",
-                "snapshot payload must be a JSON object",
-            ));
-        }
-        Ok(envelope)
+        })
     }
 }
 
@@ -215,6 +342,7 @@ impl SaveMigrations {
         mut envelope: SaveEnvelope,
         target_version: u32,
     ) -> Result<SaveEnvelope, EngineError> {
+        envelope.validate()?;
         if target_version == 0 {
             return Err(save_error(
                 "SAVE_SCHEMA_INVALID",
@@ -257,6 +385,7 @@ impl SaveMigrations {
                 ));
             }
             envelope.schema_version += 1;
+            envelope.validate()?;
         }
         Ok(envelope)
     }
@@ -323,5 +452,36 @@ mod tests {
             3
         );
         assert!(partial.decode::<Value>("world").unwrap().is_none());
+    }
+
+    #[test]
+    fn direct_deserialization_cannot_bypass_envelope_validation() {
+        let invalid = json!({
+            "format": "other-save",
+            "schema_version": 1,
+            "tick": 0,
+            "metadata": {},
+            "snapshot": {}
+        });
+        assert!(serde_json::from_value::<SaveEnvelope>(invalid).is_err());
+    }
+
+    #[test]
+    fn rejects_non_object_snapshots_at_construction() {
+        assert_eq!(
+            SaveEnvelope::new(1, 0, &json!("not an object"))
+                .unwrap_err()
+                .code(),
+            "SAVE_SNAPSHOT_INVALID"
+        );
+    }
+
+    #[test]
+    fn rejects_save_input_over_the_byte_limit() {
+        let input = " ".repeat(MAX_SAVE_BYTES + 1);
+        assert_eq!(
+            SaveEnvelope::from_json(&input).unwrap_err().code(),
+            "SAVE_SIZE_LIMIT_EXCEEDED"
+        );
     }
 }

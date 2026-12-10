@@ -1,4 +1,4 @@
-use openrpg_core::{ComponentSchema, EngineConfig, EntityId, Inventory, OpenRpgCore};
+use openrpg_core::{EngineConfig, EntityId, Inventory, OpenRpgCore};
 
 #[test]
 fn inventory_adds_items_until_stack_limit_and_reports_remainder() {
@@ -33,10 +33,6 @@ fn inventory_removes_items_and_rejects_overspend() {
 #[test]
 fn inventory_components_attach_to_entities() {
     let mut engine = OpenRpgCore::new(EngineConfig::default());
-    engine
-        .components_mut()
-        .define(ComponentSchema::new("core:inventory"));
-
     let mut inventory = Inventory::new();
     inventory
         .add_stack("mygame:potion_small", 3, 99)

@@ -73,11 +73,13 @@ impl RuleEvaluation {
     }
 }
 
-type RuleFunction = Box<dyn Fn(&[RuleValue]) -> Result<RuleValue, EngineError> + Send + Sync>;
+type RuleFunction =
+    std::sync::Arc<dyn Fn(&[RuleValue]) -> Result<RuleValue, EngineError> + Send + Sync>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FormulaRegistry {
     functions: BTreeMap<String, RuleFunction>,
+    frozen: bool,
 }
 
 impl FormulaRegistry {
@@ -85,11 +87,21 @@ impl FormulaRegistry {
         Self::default()
     }
 
+    pub(crate) fn freeze(&mut self) {
+        self.frozen = true;
+    }
+
     pub fn register<F>(&mut self, name: impl Into<String>, function: F) -> Result<(), EngineError>
     where
         F: Fn(&[RuleValue]) -> Result<RuleValue, EngineError> + Send + Sync + 'static,
     {
         let name = name.into();
+        if self.frozen {
+            return Err(rule_error(
+                "REGISTRY_FROZEN",
+                "formula functions cannot be registered after engine boot",
+            ));
+        }
         if !valid_identifier(&name) || name.contains('.') {
             return Err(rule_error(
                 "RULE_FUNCTION_NAME_INVALID",
@@ -102,7 +114,7 @@ impl FormulaRegistry {
                 format!("function {name} is already registered or reserved"),
             ));
         }
-        self.functions.insert(name, Box::new(function));
+        self.functions.insert(name, std::sync::Arc::new(function));
         Ok(())
     }
 

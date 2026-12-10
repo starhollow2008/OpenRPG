@@ -131,6 +131,27 @@ impl EquipmentSetBonus {
     pub fn pieces(&self) -> usize {
         self.pieces
     }
+    pub fn validate(&self) -> Result<(), EngineError> {
+        NamespacedId::parse(&self.set_id)?;
+        if self.pieces == 0
+            || self
+                .modifiers
+                .iter()
+                .any(|modifier| modifier.stat_id.trim().is_empty() || !modifier.value.is_finite())
+        {
+            return Err(EngineError::validation(
+                "EQUIPMENT_SET_INVALID",
+                format!(
+                    "equipment set bonus {} has invalid piece or modifier values",
+                    self.set_id
+                ),
+            ));
+        }
+        for ability_id in &self.passive_abilities {
+            NamespacedId::parse(ability_id)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -226,6 +247,57 @@ impl EquipmentDefinition {
     pub fn max_durability(&self) -> Option<f64> {
         self.durability
     }
+
+    pub fn validate(&self) -> Result<(), EngineError> {
+        NamespacedId::parse(&self.item_id)?;
+        if self.allowed_slots.is_empty()
+            || self.allowed_slots.iter().any(|slot| slot.trim().is_empty())
+            || self.allowed_slots.iter().collect::<BTreeSet<_>>().len() != self.allowed_slots.len()
+            || self
+                .required_slots
+                .iter()
+                .any(|slot| !self.allowed_slots.contains(slot))
+            || self
+                .flat_modifiers
+                .iter()
+                .any(|modifier| modifier.stat_id.trim().is_empty() || !modifier.value.is_finite())
+            || self
+                .requirements
+                .stats
+                .values()
+                .any(|value| !value.is_finite())
+            || self
+                .requirements
+                .stats
+                .keys()
+                .any(|id| id.trim().is_empty())
+            || self
+                .requirements
+                .tags
+                .iter()
+                .any(|tag| tag.trim().is_empty())
+            || self
+                .durability
+                .is_some_and(|value| !value.is_finite() || value <= 0.0)
+            || !self.broken_modifier_scale.is_finite()
+            || !(0.0..=1.0).contains(&self.broken_modifier_scale)
+        {
+            return Err(EngineError::validation(
+                "EQUIPMENT_DEFINITION_INVALID",
+                format!(
+                    "equipment definition {} contains invalid slots, modifiers, requirements, or durability",
+                    self.item_id
+                ),
+            ));
+        }
+        for ability_id in &self.passive_abilities {
+            NamespacedId::parse(ability_id)?;
+        }
+        if let Some(set_id) = &self.set_id {
+            NamespacedId::parse(set_id)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -240,6 +312,27 @@ pub struct Equipment {
 impl Equipment {
     pub fn new() -> Self {
         Self::default()
+    }
+    pub fn validate(&self) -> Result<(), EngineError> {
+        if self.slots.iter().any(|slot| slot.trim().is_empty())
+            || self.slot_groups.iter().any(|(id, group)| {
+                id != &group.id
+                    || group.slots.is_empty()
+                    || group.slots.iter().any(|slot| !self.slots.contains(slot))
+            })
+            || self.equipped.iter().any(|(slot, item)| {
+                !self.slots.contains(slot) || NamespacedId::parse(item).is_err()
+            })
+            || self.durability.iter().any(|(item, value)| {
+                NamespacedId::parse(item).is_err() || !value.is_finite() || *value < 0.0
+            })
+        {
+            return Err(EngineError::validation(
+                "EQUIPMENT_STATE_INVALID",
+                "equipment slots, assignments, or durability values are invalid",
+            ));
+        }
+        Ok(())
     }
     pub fn define_slot(&mut self, slot_id: impl Into<String>) {
         self.slots.insert(slot_id.into());
@@ -430,6 +523,9 @@ impl Equipment {
         definitions: impl IntoIterator<Item = &'a EquipmentDefinition>,
         bonuses: &[EquipmentSetBonus],
     ) {
+        for bonus in bonuses {
+            stats.remove_modifiers_by_source(&format!("equipment:set:{}", bonus.set_id));
+        }
         let by_id = definitions
             .into_iter()
             .map(|d| (d.item_id(), d))
@@ -466,6 +562,9 @@ impl Equipment {
             .into_iter()
             .map(|definition| (definition.item_id(), definition))
             .collect::<BTreeMap<_, _>>();
+        for item_id in definitions.keys() {
+            stats.remove_modifiers_by_source(&format!("equipment:{item_id}"));
+        }
         for item_id in self.equipped.values().collect::<BTreeSet<_>>() {
             let Some(definition) = definitions.get(item_id.as_str()) else {
                 continue;
@@ -555,5 +654,31 @@ mod tests {
             equipment.active_passive_abilities([&blade], &[bonus]),
             vec!["test:parry".to_string(), "test:fortify".to_string()]
         );
+    }
+
+    #[test]
+    fn recalculating_equipment_modifiers_replaces_previous_contributions() {
+        let blade = EquipmentDefinition::new("test:blade", ["main_hand"])
+            .with_flat_modifier("core:strength", 4.0)
+            .with_set("test:knight_set");
+        let bonus = EquipmentSetBonus::new("test:knight_set", 1)
+            .unwrap()
+            .with_flat_modifier("core:strength", 2.0);
+        let mut stats = StatBlock::new();
+        stats.define_stat("core:strength", 10.0);
+        let mut equipment = Equipment::new();
+        equipment.define_slot("main_hand");
+        equipment.equip(&blade, "main_hand").unwrap();
+
+        for _ in 0..3 {
+            equipment.apply_stat_modifiers(&mut stats, [&blade]);
+            equipment.apply_set_bonuses(&mut stats, [&blade], std::slice::from_ref(&bonus));
+        }
+        assert_eq!(stats.final_value("core:strength"), Some(16.0));
+
+        equipment.unequip("main_hand").unwrap();
+        equipment.apply_stat_modifiers(&mut stats, [&blade]);
+        equipment.apply_set_bonuses(&mut stats, [&blade], std::slice::from_ref(&bonus));
+        assert_eq!(stats.final_value("core:strength"), Some(10.0));
     }
 }
