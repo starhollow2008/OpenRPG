@@ -10,7 +10,8 @@ use crate::{
     equipment::{Equipment, EquipmentDefinition, EquipmentSetBonus, EquipmentSlotGroup},
     inventory::{BindingRule, Inventory, InventoryLimits, ItemInstance, ItemTemplate},
     module::ModuleDescriptor,
-    stats::{ResourcePool, StatBlock},
+    rules::{FormulaRegistry, RuleValue},
+    stats::{ResourcePool, StatBlock, StatModifier, StatModifierKind, StatModifierStacking},
 };
 
 const STATS_COMPONENT: &str = "core:stats";
@@ -40,12 +41,36 @@ pub fn register_stats_module(registrar: &mut ModuleRegistrar<'_>) -> Result<(), 
         })?;
     registrar
         .commands_mut()
+        .register("stats:define_category", |ctx, command| {
+            let entity_id = entity_id(command.payload(), "entity_id")?;
+            let stat_id = required_string(command.payload(), "stat_id")?;
+            let value = required_string(command.payload(), "value")?;
+            let mut stats = load_component::<StatBlock>(ctx, &entity_id, STATS_COMPONENT)?;
+            stats.define_category(stat_id, value);
+            stats.validate()?;
+            store_component(ctx, &entity_id, STATS_COMPONENT, stats)?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .commands_mut()
         .register("stats:set_base", |ctx, command| {
             let entity_id = entity_id(command.payload(), "entity_id")?;
             let stat_id = required_string(command.payload(), "stat_id")?;
             let base = required_number(command.payload(), "base")?;
             let mut stats = load_component::<StatBlock>(ctx, &entity_id, STATS_COMPONENT)?;
             stats.set_base(stat_id, base)?;
+            store_component(ctx, &entity_id, STATS_COMPONENT, stats)?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .commands_mut()
+        .register("stats:set_formula", |ctx, command| {
+            let entity_id = entity_id(command.payload(), "entity_id")?;
+            let stat_id = required_string(command.payload(), "stat_id")?;
+            let formula = required_string(command.payload(), "formula")?;
+            let mut stats = load_component::<StatBlock>(ctx, &entity_id, STATS_COMPONENT)?;
+            stats.set_derived_formula(stat_id, formula)?;
+            stats.validate()?;
             store_component(ctx, &entity_id, STATS_COMPONENT, stats)?;
             Ok(CommandOutcome)
         })?;
@@ -70,16 +95,114 @@ pub fn register_stats_module(registrar: &mut ModuleRegistrar<'_>) -> Result<(), 
             let value = required_number(command.payload(), "value")?;
             let kind = required_string(command.payload(), "kind")?;
             let mut stats = load_component::<StatBlock>(ctx, &entity_id, STATS_COMPONENT)?;
-            match kind {
-                "flat" => stats.add_flat_modifier_checked(stat_id, source, value)?,
-                "percent" => stats.add_percent_modifier_checked(stat_id, source, value)?,
+            let modifier_kind = match kind {
+                "flat" => StatModifierKind::Flat,
+                "percent" => StatModifierKind::Percent,
                 _ => {
                     return Err(EngineError::validation(
                         "STAT_MODIFIER_KIND_INVALID",
                         "modifier kind must be flat or percent",
                     ));
                 }
+            };
+            let priority = match command.payload().get("priority") {
+                None | Some(Value::Null) => 0,
+                Some(value) => value
+                    .as_i64()
+                    .and_then(|v| i32::try_from(v).ok())
+                    .ok_or_else(|| {
+                        EngineError::validation(
+                            "STAT_PRIORITY_INVALID",
+                            "priority must be a signed 32-bit integer",
+                        )
+                    })?,
+            };
+            let stacking = match command
+                .payload()
+                .get("stacking")
+                .and_then(Value::as_str)
+                .unwrap_or("additive")
+            {
+                "additive" => StatModifierStacking::Additive,
+                "highest" => StatModifierStacking::Highest,
+                "lowest" => StatModifierStacking::Lowest,
+                "replace" => StatModifierStacking::Replace,
+                _ => {
+                    return Err(EngineError::validation(
+                        "STAT_STACKING_INVALID",
+                        "stacking must be additive, highest, lowest, or replace",
+                    ));
+                }
+            };
+            if command
+                .payload()
+                .get("stacking")
+                .is_some_and(|value| !value.is_null() && !value.is_string())
+            {
+                return Err(EngineError::validation(
+                    "STAT_STACKING_INVALID",
+                    "stacking must be a string",
+                ));
             }
+            let tags = command
+                .payload()
+                .get("source_tags")
+                .filter(|value| !value.is_null())
+                .map(|value| {
+                    let values = value.as_array().ok_or_else(|| {
+                        EngineError::validation(
+                            "STAT_MODIFIER_INVALID",
+                            "source_tags must be an array of strings",
+                        )
+                    })?;
+                    values
+                        .iter()
+                        .map(|value| {
+                            value.as_str().map(str::to_owned).ok_or_else(|| {
+                                EngineError::validation(
+                                    "STAT_MODIFIER_INVALID",
+                                    "source_tags must contain strings",
+                                )
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            let scaling_group = command
+                .payload()
+                .get("scaling_group")
+                .filter(|value| !value.is_null())
+                .map(|value| {
+                    value.as_str().map(str::to_owned).ok_or_else(|| {
+                        EngineError::validation(
+                            "STAT_SCALING_GROUP_INVALID",
+                            "scaling_group must be a string or null",
+                        )
+                    })
+                })
+                .transpose()?;
+            let expires_at_tick = command
+                .payload()
+                .get("duration_ticks")
+                .map(|_| {
+                    required_u64(command.payload(), "duration_ticks").and_then(|duration| {
+                        ctx.tick().checked_add(duration.max(1)).ok_or_else(|| {
+                            EngineError::validation(
+                                "STAT_DURATION_OVERFLOW",
+                                "modifier duration exceeds the supported tick range",
+                            )
+                        })
+                    })
+                })
+                .transpose()?;
+            let modifier = match modifier_kind {
+                StatModifierKind::Flat => StatModifier::flat(source, value),
+                StatModifierKind::Percent => StatModifier::percent(source, value),
+            }
+            .with_metadata(priority, stacking, tags, scaling_group, expires_at_tick);
+            stats.add_modifier_with_metadata(stat_id, modifier)?;
+            stats.validate()?;
             store_component(ctx, &entity_id, STATS_COMPONENT, stats)?;
             Ok(CommandOutcome)
         })?;
@@ -90,6 +213,16 @@ pub fn register_stats_module(registrar: &mut ModuleRegistrar<'_>) -> Result<(), 
             let source = required_string(command.payload(), "source")?;
             let mut stats = load_component::<StatBlock>(ctx, &entity_id, STATS_COMPONENT)?;
             stats.remove_modifiers_by_source(source);
+            store_component(ctx, &entity_id, STATS_COMPONENT, stats)?;
+            Ok(CommandOutcome)
+        })?;
+    registrar
+        .commands_mut()
+        .register("stats:remove_tag", |ctx, command| {
+            let entity_id = entity_id(command.payload(), "entity_id")?;
+            let tag = required_string(command.payload(), "tag")?;
+            let mut stats = load_component::<StatBlock>(ctx, &entity_id, STATS_COMPONENT)?;
+            stats.remove_modifiers_by_tag(tag);
             store_component(ctx, &entity_id, STATS_COMPONENT, stats)?;
             Ok(CommandOutcome)
         })?;
@@ -141,9 +274,103 @@ pub fn register_stats_module(registrar: &mut ModuleRegistrar<'_>) -> Result<(), 
                     (Some(base), Some(value)) => {
                         json!({"stat_id":stat_id,"base":base,"value":value})
                     }
-                    _ => Value::Null,
+                    _ => stats
+                        .category_value(stat_id)
+                        .map(|value| json!({"stat_id":stat_id,"category":value}))
+                        .unwrap_or(Value::Null),
                 },
             )
+        })?;
+    registrar
+        .queries_mut()
+        .register("stats:category", |ctx, input| {
+            let entity_id = entity_id(input, "entity_id")?;
+            let stat_id = required_string(input, "stat_id")?;
+            let stats = ctx
+                .entity_component(&entity_id, STATS_COMPONENT)
+                .map(|value| serde_json::from_value::<StatBlock>(value.clone()))
+                .transpose()
+                .map_err(|error| EngineError::validation("STAT_BLOCK_INVALID", error.to_string()))?
+                .unwrap_or_default();
+            Ok(stats
+                .category_value(stat_id)
+                .map(|value| json!({"stat_id":stat_id,"value":value}))
+                .unwrap_or(Value::Null))
+        })?;
+    registrar
+        .queries_mut()
+        .register("stats:derived", |ctx, input| {
+            let entity_id = entity_id(input, "entity_id")?;
+            let stat_id = required_string(input, "stat_id")?;
+            let context_value = input.get("context").cloned().unwrap_or_else(|| json!({}));
+            let context_object = context_value.as_object().ok_or_else(|| {
+                EngineError::validation(
+                    "STAT_FORMULA_CONTEXT_INVALID",
+                    "context must be a JSON object",
+                )
+            })?;
+            if context_object.len() > 32 {
+                return Err(EngineError::validation(
+                    "STAT_FORMULA_CONTEXT_INVALID",
+                    "context may contain at most 32 entries",
+                ));
+            }
+            let mut context = std::collections::BTreeMap::new();
+            for (key, value) in context_object {
+                if key.is_empty()
+                    || key.len() > 128
+                    || value.as_str().is_some_and(|value| value.len() > 1024)
+                {
+                    return Err(EngineError::validation(
+                        "STAT_FORMULA_CONTEXT_INVALID",
+                        "context keys must be 1-128 bytes and strings at most 1024 bytes",
+                    ));
+                }
+                context.insert(key.clone(), RuleValue::from_json(value)?);
+            }
+            let stats = ctx
+                .entity_component(&entity_id, STATS_COMPONENT)
+                .map(|value| serde_json::from_value::<StatBlock>(value.clone()))
+                .transpose()
+                .map_err(|error| EngineError::validation("STAT_BLOCK_INVALID", error.to_string()))?
+                .unwrap_or_default();
+            stats.validate()?;
+            let value = stats.derived_value(stat_id, &FormulaRegistry::new(), &context)?;
+            Ok(value
+                .map(|value| json!({"stat_id":stat_id,"value":value}))
+                .unwrap_or(Value::Null))
+        })?;
+    registrar
+        .tick_handlers_mut()
+        .register("core:stat_modifier_expiry", |ctx| {
+            let entities = ctx
+                .entities()
+                .iter()
+                .map(|entity| entity.id().clone())
+                .collect::<Vec<_>>();
+            for entity_id in entities {
+                let Some(value) = ctx.entity_component(&entity_id, STATS_COMPONENT).cloned() else {
+                    continue;
+                };
+                let mut stats: StatBlock = serde_json::from_value(value).map_err(|error| {
+                    EngineError::validation("STAT_BLOCK_INVALID", error.to_string())
+                })?;
+                let removed = stats.expire_modifiers(ctx.tick());
+                if removed > 0 {
+                    ctx.entities_mut().set_component(
+                        &entity_id,
+                        STATS_COMPONENT,
+                        serde_json::to_value(stats).map_err(|error| {
+                            EngineError::internal("STAT_BLOCK_SERIALIZE_FAILED", error.to_string())
+                        })?,
+                    )?;
+                    ctx.emit(
+                        "stats.modifiers_expired",
+                        json!({"entity_id":entity_id,"count":removed}),
+                    )?;
+                }
+            }
+            Ok(())
         })?;
     registrar
         .queries_mut()
@@ -819,4 +1046,13 @@ fn required_u32(value: &Value, key: &str) -> Result<u32, EngineError> {
                 format!("{key} must be a positive 32-bit integer"),
             )
         })
+}
+
+fn required_u64(value: &Value, key: &str) -> Result<u64, EngineError> {
+    value.get(key).and_then(Value::as_u64).ok_or_else(|| {
+        EngineError::validation(
+            "DOMAIN_COMMAND_ARGUMENT_INVALID",
+            format!("{key} must be a non-negative 64-bit integer"),
+        )
+    })
 }
