@@ -28,7 +28,7 @@ use crate::patch::{StatePatch, escape_pointer_segment};
 use crate::progression::Progression;
 use crate::query::{QueryContext, QueryRegistry, QueryRegistryMut};
 use crate::quest::{QuestDefinition, QuestLog};
-use crate::rng::DeterministicRng;
+use crate::rng::{DeterministicRng, RNG_ALGORITHM_ID, RNG_ALGORITHM_VERSION};
 use crate::rules::FormulaRegistry;
 use crate::save::SaveEnvelope;
 use crate::tooling::EventLog;
@@ -1606,6 +1606,8 @@ impl OpenRpgCore {
             .collect();
         Ok(StateSnapshot {
             schema_version: 1,
+            rng_algorithm: RNG_ALGORITHM_ID.to_owned(),
+            rng_algorithm_version: RNG_ALGORITHM_VERSION,
             module_versions,
             system_state,
             progression: self.progression.clone(),
@@ -1673,6 +1675,20 @@ impl OpenRpgCore {
             return Err(EngineError::validation(
                 "SAVE_SCHEMA_UNSUPPORTED",
                 format!("save schema {} is not supported", snapshot.schema_version),
+            ));
+        }
+        if snapshot.rng_algorithm != RNG_ALGORITHM_ID
+            || snapshot.rng_algorithm_version != RNG_ALGORITHM_VERSION
+        {
+            return Err(EngineError::validation(
+                "SAVE_RNG_ALGORITHM_UNSUPPORTED",
+                format!(
+                    "snapshot uses RNG {} version {}, but this engine supports {} version {}",
+                    snapshot.rng_algorithm,
+                    snapshot.rng_algorithm_version,
+                    RNG_ALGORITHM_ID,
+                    RNG_ALGORITHM_VERSION
+                ),
             ));
         }
         if !DeterministicRng::is_valid_state(&snapshot.rng_state) {
@@ -1884,7 +1900,7 @@ impl OpenRpgCore {
         self.next_scheduled_sequence = snapshot.next_scheduled_sequence;
         self.paused = snapshot.paused;
         self.next_event_id = snapshot.next_event_id;
-        self.rng = DeterministicRng::from_state(snapshot.rng_state);
+        self.rng = DeterministicRng::from_state(snapshot.rng_state)?;
         self.world = snapshot.world;
         self.world_state = snapshot.world_state;
         self.content = restored_content;
@@ -2020,6 +2036,10 @@ pub type OpenRPGCore = OpenRpgCore;
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StateSnapshot {
     schema_version: u32,
+    #[serde(default = "default_rng_algorithm")]
+    rng_algorithm: String,
+    #[serde(default = "default_rng_algorithm_version")]
+    rng_algorithm_version: u32,
     #[serde(default)]
     module_versions: BTreeMap<String, String>,
     #[serde(default)]
@@ -2081,6 +2101,14 @@ impl StateSnapshot {
         self.tick
     }
 
+    pub fn rng_algorithm(&self) -> &str {
+        &self.rng_algorithm
+    }
+
+    pub fn rng_algorithm_version(&self) -> u32 {
+        self.rng_algorithm_version
+    }
+
     pub fn module_versions(&self) -> &BTreeMap<String, String> {
         &self.module_versions
     }
@@ -2099,6 +2127,14 @@ impl StateSnapshot {
     pub fn pending_patch_count(&self) -> usize {
         self.patches.len()
     }
+}
+
+fn default_rng_algorithm() -> String {
+    RNG_ALGORITHM_ID.to_owned()
+}
+
+fn default_rng_algorithm_version() -> u32 {
+    RNG_ALGORITHM_VERSION
 }
 
 fn sort_modules(modules: &[ModuleDescriptor]) -> Result<Vec<String>, EngineError> {

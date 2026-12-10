@@ -2,6 +2,11 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
+use crate::engine::EngineError;
+
+pub const RNG_ALGORITHM_ID: &str = "xoshiro256**";
+pub const RNG_ALGORITHM_VERSION: u32 = 1;
+
 /// A small, portable deterministic generator whose complete state can be saved.
 ///
 /// The xoshiro256** algorithm is suitable for reproducible game mechanics, but
@@ -25,11 +30,14 @@ impl DeterministicRng {
         Self { state }
     }
 
-    pub fn from_state(state: [u64; 4]) -> Self {
-        if state.iter().all(|value| *value == 0) {
-            return Self::seeded(0);
+    pub fn from_state(state: [u64; 4]) -> Result<Self, EngineError> {
+        if !Self::is_valid_state(&state) {
+            return Err(EngineError::validation(
+                "RNG_STATE_INVALID",
+                "xoshiro256** state cannot be all zeroes",
+            ));
         }
-        Self { state }
+        Ok(Self { state })
     }
 
     pub fn is_valid_state(state: &[u64; 4]) -> bool {
@@ -82,7 +90,7 @@ mod tests {
         for _ in 0..17 {
             original.next_u64();
         }
-        let mut restored = DeterministicRng::from_state(original.state());
+        let mut restored = DeterministicRng::from_state(original.state()).unwrap();
         assert_eq!(
             (0..20).map(|_| original.next_u64()).collect::<Vec<_>>(),
             (0..20).map(|_| restored.next_u64()).collect::<Vec<_>>()
@@ -95,5 +103,13 @@ mod tests {
         for _ in 0..1000 {
             assert!((4..=9).contains(&rng.range_u32(4..=9)));
         }
+    }
+
+    #[test]
+    fn rejects_the_invalid_all_zero_state_instead_of_reseeding() {
+        assert_eq!(
+            DeterministicRng::from_state([0; 4]).unwrap_err().code(),
+            "RNG_STATE_INVALID"
+        );
     }
 }

@@ -1022,6 +1022,38 @@ fn engine_snapshots_serialize_scoped_world_state() {
 }
 
 #[test]
+fn snapshots_identify_the_rng_algorithm_and_reject_unsupported_versions_atomically() {
+    let mut engine = OpenRpgCore::new(EngineConfig::default().with_seed(42));
+    let before = engine.snapshot().unwrap();
+    assert_eq!(before.rng_algorithm(), "xoshiro256**");
+    assert_eq!(before.rng_algorithm_version(), 1);
+
+    let mut encoded = serde_json::to_value(&before).unwrap();
+    encoded["rng_algorithm_version"] = json!(2);
+    let incompatible = serde_json::from_value(encoded).unwrap();
+    assert_eq!(
+        engine.restore_snapshot(incompatible).unwrap_err().code(),
+        "SAVE_RNG_ALGORITHM_UNSUPPORTED"
+    );
+    assert_eq!(engine.snapshot().unwrap(), before);
+}
+
+#[test]
+fn snapshots_reject_all_zero_rng_state_without_mutating_the_live_engine() {
+    let mut engine = OpenRpgCore::new(EngineConfig::default().with_seed(42));
+    let before = engine.snapshot().unwrap();
+
+    let mut encoded = serde_json::to_value(&before).unwrap();
+    encoded["rng_state"] = json!([0, 0, 0, 0]);
+    let invalid = serde_json::from_value(encoded).unwrap();
+    assert_eq!(
+        engine.restore_snapshot(invalid).unwrap_err().code(),
+        "SAVE_RNG_STATE_INVALID"
+    );
+    assert_eq!(engine.snapshot().unwrap(), before);
+}
+
+#[test]
 fn combat_module_connects_atb_commands_events_and_save_state() {
     let mut engine = OpenRpgCore::new(EngineConfig::default().with_tick_rate_ms(1));
     let mut ability = AbilityDefinition::new("game:slash");
